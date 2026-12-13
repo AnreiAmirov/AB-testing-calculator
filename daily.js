@@ -1,6 +1,6 @@
 /* daily.js — вкладка «Анализ результатов»: дашборд по дням (по умолчанию) с выбором метрики, α и гипотезы в правой панели.
    Среднее на пользователя — t-тест Уэлча (графики по дням), конверсия — Z-тест для долей (интервалы). Chart.js грузится лениво.
-   Statistics come from stats.js (welchT, twoPropZTest, normCDF, normInvCDF) — the same functions as "Final totals". */
+   Statistics come from stats.js (welchT with exact t, twoPropZTest, tInv, normInvCDF) — the same functions as "Final totals". */
 (function () {
   'use strict';
   const CHART_URL = 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js';
@@ -108,7 +108,7 @@
       const okM = cA.n > 1 && cB.n > 1 && cA.sd > 0 && cB.sd > 0 && cA.mean !== 0;
       const w = okM ? welchT(cA, cB, st.tails) : null, dM = cB.mean - cA.mean;
       const m = { p: w ? w.p : null, lift: w ? w.liftPct : null, stat: w ? w.t : null, se: w ? w.se : null,
-        lo: w ? (dM - z * w.se) / cA.mean * 100 : null, hi: w ? (dM + z * w.se) / cA.mean * 100 : null,
+        lo: w ? (dM - tInv(1 - st.alpha / st.tails, w.df) * w.se) / cA.mean * 100 : null, hi: w ? (dM + tInv(1 - st.alpha / st.tails, w.df) * w.se) / cA.mean * 100 : null,
         dA: a.n ? a.s / a.n : null, dB: b.n ? b.s / b.n : null, vA: cA.mean, vB: cB.mean };
       // conversion — Z-test for two proportions (same function as "Final totals")
       const okC = cA.n > 1 && cB.n > 1 && cA.k > 0 && cA.k < cA.n && cB.k > 0 && cB.k < cB.n;

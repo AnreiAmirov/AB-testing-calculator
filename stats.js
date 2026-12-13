@@ -5,7 +5,10 @@
  *
  * Functions:
  *   normInvCDF(p)                   — inverse normal CDF
- *   normCDF(z)                      — normal CDF
+ *   normCDF(z), normSF(z)           — normal CDF and upper tail (exact via incomplete gamma)
+ *   tSF(t,df), tInv(p,df)           — Student t upper tail and quantile
+ *   chi2SF(x,df)                    — chi-squared upper tail
+ *   ciSpec(alpha,tails)             — interval level that matches the chosen test
  *   normPDF(x, mu, sigma)           — normal PDF
  *   mean(arr)                       — sample mean
  *   variance(arr)                   — sample variance (n-1)
@@ -21,7 +24,52 @@ function normInvCDF(p) {
   else if(p<=pHigh){q=p-0.5;r=q*q;return(((((a[1]*r+a[2])*r+a[3])*r+a[4])*r+a[5])*r+a[6])*q/(((((b[1]*r+b[2])*r+b[3])*r+b[4])*r+b[5])*r+1);}
   else{q=Math.sqrt(-2*Math.log(1-p));return-(((((c[1]*q+c[2])*q+c[3])*q+c[4])*q+c[5])*q+c[6])/((((d[1]*q+d[2])*q+d[3])*q+d[4])*q+1);}
 }
-function normCDF(z){const t=1/(1+0.2316419*Math.abs(z));const p=1-(1/Math.sqrt(2*Math.PI))*Math.exp(-0.5*z*z)*(0.319381530*t-0.356563782*t**2+1.781477937*t**3-1.821255978*t**4+1.330274429*t**5);return z>=0?p:1-p;}
+// ── Exact distribution functions (log-gamma, incomplete gamma and beta) ──
+// Lanczos log-gamma (g=7, n=9): relative error < 1e-14 for x > 0.
+function lgamma(x){
+  const g=[0.99999999999980993,676.5203681218851,-1259.1392167224028,771.32342877765313,-176.61502916214059,12.507343278686905,-0.13857109526572012,9.9843695780195716e-6,1.5056327351493116e-7];
+  if(x<0.5) return Math.log(Math.PI/Math.abs(Math.sin(Math.PI*x)))-lgamma(1-x);
+  x-=1; let a=g[0]; const t=x+7.5;
+  for(let i=1;i<9;i++) a+=g[i]/(x+i);
+  return 0.5*Math.log(2*Math.PI)+(x+0.5)*Math.log(t)-t+Math.log(a);
+}
+// Regularized upper incomplete gamma Q(a,x) = Γ(a,x)/Γ(a) (series below a+1, continued fraction above).
+function gammaQ(a,x){
+  if(x<=0) return 1;
+  if(x<a+1){ let sum=1/a,del=sum,ap=a;
+    for(let n=0;n<500;n++){ ap+=1; del*=x/ap; sum+=del; if(Math.abs(del)<Math.abs(sum)*1e-15) break; }
+    return Math.max(0,1-sum*Math.exp(-x+a*Math.log(x)-lgamma(a))); }
+  let b=x+1-a,c=1e300,d=1/b,h=d;
+  for(let i=1;i<500;i++){ const an=-i*(i-a); b+=2; d=an*d+b; if(Math.abs(d)<1e-300)d=1e-300; c=b+an/c; if(Math.abs(c)<1e-300)c=1e-300; d=1/d; const del=d*c; h*=del; if(Math.abs(del-1)<1e-15) break; }
+  return Math.exp(-x+a*Math.log(x)-lgamma(a))*h;
+}
+// Regularized incomplete beta I_x(a,b) via Lentz continued fraction.
+function betacf(a,b,x){
+  let qab=a+b,qap=a+1,qam=a-1,c=1,d=1-qab*x/qap; if(Math.abs(d)<1e-300)d=1e-300; d=1/d; let h=d;
+  for(let m=1;m<500;m++){ const m2=2*m;
+    let aa=m*(b-m)*x/((qam+m2)*(a+m2)); d=1+aa*d; if(Math.abs(d)<1e-300)d=1e-300; c=1+aa/c; if(Math.abs(c)<1e-300)c=1e-300; d=1/d; h*=d*c;
+    aa=-(a+m)*(qab+m)*x/((a+m2)*(qap+m2)); d=1+aa*d; if(Math.abs(d)<1e-300)d=1e-300; c=1+aa/c; if(Math.abs(c)<1e-300)c=1e-300; d=1/d; const del=d*c; h*=del;
+    if(Math.abs(del-1)<1e-15) break; }
+  return h;
+}
+function betaI(x,a,b){
+  if(x<=0) return 0; if(x>=1) return 1;
+  const bt=Math.exp(lgamma(a+b)-lgamma(a)-lgamma(b)+a*Math.log(x)+b*Math.log(1-x));
+  return x<(a+1)/(a+b+2) ? bt*betacf(a,b,x)/a : 1-bt*betacf(b,a,1-x)/b;
+}
+// Upper tail P(Z > z) of the standard normal, accurate far into the tail (via Q(1/2, z²/2)).
+function normSF(z){ return z>=0 ? 0.5*gammaQ(0.5,z*z/2) : 1-0.5*gammaQ(0.5,z*z/2); }
+function normCDF(z){ return 1-normSF(z); }
+// Student t: upper tail P(T > t) with df degrees of freedom (df may be fractional, as in Welch).
+function tSF(t,df){ if(!isFinite(df)||df>1e7) return normSF(t); const p=0.5*betaI(df/(df+t*t),df/2,0.5); return t>=0?p:1-p; }
+// Quantile of t: smallest t with P(T ≤ t) = p (bisection on tSF, 1e-12 precision).
+function tInv(p,df){ if(!isFinite(df)||df>1e7) return normInvCDF(p); let lo=-1e3,hi=1e3;
+  for(let i=0;i<200;i++){ const m=(lo+hi)/2; if(1-tSF(m,df)<p) lo=m; else hi=m; } return (lo+hi)/2; }
+// Chi-squared upper tail P(X > x) with df degrees of freedom.
+function chi2SF(x,df){ return gammaQ(df/2,x/2); }
+// Interval matched to the test: two-sided test at α ↔ (1−α) interval; one-sided at α ↔ (1−2α) two-sided interval.
+// Returns the upper quantile probability and the interval level in %.
+function ciSpec(alpha,tails){ return { q: tails===1 ? 1-alpha : 1-alpha/2, level: Math.round((1-alpha*(tails===1?2:1))*1000)/10 }; }
 function mean(arr){return arr.reduce((s,v)=>s+v,0)/arr.length;}
 function variance(arr){const m=mean(arr);return arr.reduce((s,v)=>s+(v-m)**2,0)/(arr.length-1);}
 
@@ -46,13 +94,13 @@ function twoPropZTest(A, B, tails = 2) {
   const pA = A.c / A.n, pB = B.c / B.n;
   const se = Math.sqrt(pA*(1-pA)/A.n + pB*(1-pB)/B.n);
   const z = (pB - pA) / se;
-  const p = tails === 2 ? 2*(1-normCDF(Math.abs(z))) : 1-normCDF(z);
+  const p = tails === 2 ? 2*normSF(Math.abs(z)) : normSF(z);
   return { pA, pB, se, z, p, liftPct: (pB-pA)/pA*100 };
 }
 
 /**
- * Chi-squared statistic for a k-variant conversion table, with the
- * Wilson–Hilferty normal approximation for the p-value (matches the app).
+ * Chi-squared statistic for a k-variant conversion table, exact p-value from the
+ * chi-squared distribution (regularized incomplete gamma).
  * @param {Array<{n:number,c:number}>} variants
  * @returns {{chi2,df,p}}
  */
@@ -66,8 +114,7 @@ function chiSquaredConversion(variants) {
     chi2 += (v.c-exp)**2/exp + ((v.n-v.c)-v.n*(1-pPool))**2/(v.n*(1-pPool));
   }
   const df = variants.length - 1;
-  const zChi = ((Math.cbrt(chi2/df)) - (1 - 2/(9*df))) / Math.sqrt(2/(9*df));
-  const p = 1 - normCDF(zChi);
+  const p = chi2SF(chi2, df);
   return { chi2, df, p };
 }
 
@@ -85,7 +132,7 @@ function holmBonferroni(variants, alpha = 0.05) {
     const v = { ...variants[i], p: variants[i].c/variants[i].n };
     const seAB = Math.sqrt(A.p*(1-A.p)/A.n + v.p*(1-v.p)/v.n);
     const zAB = (v.p - A.p) / seAB;
-    const pvAB = 2*(1-normCDF(Math.abs(zAB)));
+    const pvAB = 2*normSF(Math.abs(zAB));
     comps.push({ i, p: pvAB, lift: (v.p-A.p)/A.p*100 });
   }
   const ordered = comps.slice().sort((a,b)=>a.p-b.p);
@@ -106,8 +153,8 @@ function holmBonferroni(variants, alpha = 0.05) {
 }
 
 /**
- * Welch's t-test (unequal variances), with normal approximation for the p-value
- * and Welch–Satterthwaite degrees of freedom — matches the app's runWelchT.
+ * Welch's t-test (unequal variances): p-value from Student's t with
+ * Welch–Satterthwaite degrees of freedom — matches the app's runWelchT.
  * @param {{n,mean,sd}} A
  * @param {{n,mean,sd}} B
  * @param {number} tails
@@ -118,14 +165,15 @@ function welchT(A, B, tails = 2) {
   const t = (B.mean - A.mean) / se;
   const df = (A.sd**2/A.n + B.sd**2/B.n)**2 /
              ((A.sd**2/A.n)**2/(A.n-1) + (B.sd**2/B.n)**2/(B.n-1));
-  const p = tails === 2 ? 2*(1-normCDF(Math.abs(t))) : 1-normCDF(t);
+  const p = tails === 2 ? 2*tSF(Math.abs(t), df) : tSF(t, df);
   return { se, t, df, p, liftPct: (B.mean-A.mean)/A.mean*100 };
 }
 
 // Export for Node.js test runner (no effect in browser)
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    normInvCDF, normCDF, normPDF, mean, variance,
+    normInvCDF, normCDF, normSF, normPDF, mean, variance,
+    lgamma, gammaQ, betaI, tSF, tInv, chi2SF, ciSpec,
     twoPropZTest, chiSquaredConversion, holmBonferroni, welchT
   };
 }

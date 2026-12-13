@@ -901,9 +901,7 @@ function analyseConversion() {
     let chi2 = 0;
     for (let i = 0; i < k; i++) chi2 += (counts[i]-expected[i])**2/expected[i];
     const df = k - 1;
-    // Wilson–Hilferty p-value
-    const zChi = ((Math.cbrt(chi2/df))-(1-2/(9*df)))/Math.sqrt(2/(9*df));
-    const pSRM = 1 - normCDF(zChi);
+    const pSRM = chi2SF(chi2, df);   // exact chi-squared tail
 
     const obsStr = counts.map(c => c.toLocaleString()).join(' / ');
     const expStr = expected.map(e => Math.round(e).toLocaleString()).join(' / ');
@@ -928,10 +926,12 @@ function analyseConversion() {
     const B = variants[1];
     const se = Math.sqrt(A.p*(1-A.p)/A.n+B.p*(1-B.p)/B.n);
     const z = (B.p-A.p)/se;
-    const pVal = tails===2?2*(1-normCDF(Math.abs(z))):1-normCDF(z);
+    const pVal = tails===2?2*normSF(Math.abs(z)):normSF(z);
     const sig = pVal<alpha;
     const liftPct = (B.p-A.p)/A.p*100;
-    const ci95pp = 1.96*se*100;
+    // Interval matched to the test: two-sided α → (1−α), one-sided α → (1−2α).
+    const cs = ciSpec(alpha, tails), zc = normInvCDF(cs.q), lvl = cs.level;
+    const ci95pp = zc*se*100;
     const preregWarn = preregMDE&&Math.abs(liftPct)<preregMDE&&sig
       ?`<div class="notice warn" style="margin-top:12px"><strong>Note:</strong> Significant, but the observed lift (${liftPct.toFixed(1)}%) is below your pre-registered MDE of ${preregMDE}%. Is this lift meaningful for the business?</div>`:'';
 
@@ -961,19 +961,19 @@ function analyseConversion() {
       <div class="ar-stat"><strong>${(A.p*100).toFixed(2)}%</strong>${T[currentLang].js_control_rate}</div>
       <div class="ar-stat"><strong>${(B.p*100).toFixed(2)}%</strong>${T[currentLang].js_variant_rate}</div>
       <div class="ar-stat"><strong>${liftPct>0?'+':''}${liftPct.toFixed(1)}%</strong>${T[currentLang].js_rel_lift}</div>
-      <div class="ar-stat"><strong>±${ci95pp.toFixed(2)} pp</strong>${T[currentLang].js_margin}</div>
+      <div class="ar-stat"><strong>±${ci95pp.toFixed(2)} pp</strong>${T[currentLang].js_margin.replace('{L}', lvl)}</div>
     </div>${lowDataWarn}${preregWarn}`;
 
     // Chart canvases — drawn after innerHTML is set
     html += `<div class="res-chart-grid">
       <div class="chart-card" style="margin-bottom:0">
-        <div class="chart-title">Conversion rates with 95% confidence intervals</div>
-        <div class="chart-sub">Bars are observed rates; whiskers are CIs. Non-overlapping intervals roughly imply a significant difference.</div>
+        <div class="chart-title">${T[currentLang].res_ci_rates_title.replace('{L}', lvl)}</div>
+        <div class="chart-sub">${T[currentLang].res_ci_rates_sub}</div>
         <div class="chart-wrap"><canvas id="res-chart-conv-bars"></canvas></div>
       </div>
       <div class="chart-card" style="margin-bottom:0">
-        <div class="chart-title">How your observed difference compares to the null distribution</div>
-        <div class="chart-sub">Under H₀ the difference should sit near zero. The orange marker is what you observed — the red areas are rejection zones at α = ${alpha}.</div>
+        <div class="chart-title">${T[currentLang].res_null_title}</div>
+        <div class="chart-sub">${T[currentLang].res_null_sub.replace('{a}', alpha)}</div>
         <div class="chart-wrap"><canvas id="res-chart-conv-lift"></canvas></div>
       </div>
     </div>`;
@@ -986,16 +986,16 @@ function analyseConversion() {
     const sdB = Math.sqrt(B.p*(1-B.p));
     const cvA = sdA / A.p;
     const cvB = sdB / B.p;
-    const ciAlo = ((A.p - 1.96*Math.sqrt(A.p*(1-A.p)/A.n))*100).toFixed(2);
-    const ciAhi = ((A.p + 1.96*Math.sqrt(A.p*(1-A.p)/A.n))*100).toFixed(2);
-    const ciBlo = ((B.p - 1.96*Math.sqrt(B.p*(1-B.p)/B.n))*100).toFixed(2);
-    const ciBhi = ((B.p + 1.96*Math.sqrt(B.p*(1-B.p)/B.n))*100).toFixed(2);
+    const ciAlo = ((A.p - zc*Math.sqrt(A.p*(1-A.p)/A.n))*100).toFixed(2);
+    const ciAhi = ((A.p + zc*Math.sqrt(A.p*(1-A.p)/A.n))*100).toFixed(2);
+    const ciBlo = ((B.p - zc*Math.sqrt(B.p*(1-B.p)/B.n))*100).toFixed(2);
+    const ciBhi = ((B.p + zc*Math.sqrt(B.p*(1-B.p)/B.n))*100).toFixed(2);
     const pDisplay = pVal < 0.0001 ? '< 0.0001' : pVal.toFixed(4);
     html += `<div class="scroll-x" style="margin-top:16px">
       <table class="ref-table" style="min-width:520px">
         <thead><tr>
-          <th>Variant</th><th>n</th><th>Rate</th><th>SD</th><th>CV</th>
-          <th>95% CI</th><th>Δ vs A</th><th>P-value</th>
+          <th>${T[currentLang].res_th_variant}</th><th>n</th><th>${T[currentLang].res_th_rate}</th><th>SD</th><th>CV</th>
+          <th>${T[currentLang].res_th_ci.replace('{L}', lvl)}</th><th>Δ vs A</th><th>${T[currentLang].res_th_p}</th>
         </tr></thead>
         <tbody>
           <tr>
@@ -1043,9 +1043,9 @@ function analyseConversion() {
       const extraConvPerMonth = liftAbs * monthlyVisitors;   // extra conversions per month
       const extraRevMonth  = extraConvPerMonth * avgOrder;   // extra revenue per month
       const extraRevYear   = extraRevMonth * 12;             // annualised
-      // Conservative / expected / optimistic based on 95% CI of the lift
-      const liftLo   = liftAbs - 1.96 * se;
-      const liftHi   = liftAbs + 1.96 * se;
+      // Conservative / expected / optimistic based on the interval of the lift (same level as the test)
+      const liftLo   = liftAbs - zc * se;
+      const liftHi   = liftAbs + zc * se;
       const revLo    = Math.max(0, liftLo) * monthlyVisitors * avgOrder * 12;
       const revHi    = liftHi  * monthlyVisitors * avgOrder * 12;
       const fmt = (n) => n >= 1e6
@@ -1079,7 +1079,7 @@ function analyseConversion() {
 
     const box=document.getElementById('conv-result');
     box.innerHTML=html; box.classList.remove('hidden');
-    setTimeout(()=>drawConvCharts(A,B,se,z,pVal,sig,alpha,tails), 20);
+    setTimeout(()=>drawConvCharts(A,B,se,z,pVal,sig,alpha,tails,zc), 20);
     scrollToResultMobile(box);
     saveRecentResult({
       type: T[currentLang].js_results_conv,
@@ -1101,16 +1101,14 @@ function analyseConversion() {
     let chi2=0;
     for(const v of variants){const exp=v.n*pPool;chi2+=(v.c-exp)**2/exp+((v.n-v.c)-v.n*(1-pPool))**2/(v.n*(1-pPool));}
     const df=variants.length-1;
-    // Wilson–Hilferty approximation: ((χ²/df)^(1/3) - (1 - 2/(9df))) / sqrt(2/(9df)) ~ N(0,1)
-    const zChi=((Math.cbrt(chi2/df))-(1-2/(9*df)))/Math.sqrt(2/(9*df));
-    const pChi=1-normCDF(zChi);
+    const pChi=chi2SF(chi2, df);   // exact chi-squared tail
     const sigChi=pChi<alpha;
     html+=`<div class="ar-verdict ${sigChi?'sig':'insig'}">${sigChi?T[currentLang].js_variants_diff:T[currentLang].js_no_diff}</div>`;
     html+=`<div class="ar-sub">χ²(${df}) = ${chi2.toFixed(3)}, p = ${pChi.toFixed(4)}</div>`;
 
     // Multi-variant bar chart
     html += `<div style="margin-top:16px">
-      <div style="font-size:0.72rem;font-weight:700;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px">Conversion rate by variant</div>
+      <div style="font-size:0.75rem;font-weight:700;color:var(--ink-muted);margin-bottom:6px">${T[currentLang].res_multi_title.replace('{L}', 100*(1-alpha))}</div>
       <div style="position:relative;height:160px"><canvas id="res-chart-multi-bars"></canvas></div>
     </div>`;
 
@@ -1122,7 +1120,7 @@ function analyseConversion() {
         if (i === 0) return null;
         const seAB = Math.sqrt(A.p*(1-A.p)/A.n + v.p*(1-v.p)/v.n);
         const zAB = (v.p - A.p) / seAB;
-        const pvAB = 2*(1-normCDF(Math.abs(zAB)));
+        const pvAB = 2*normSF(Math.abs(zAB));
         return { i, p: pvAB, lift: (v.p-A.p)/A.p*100 };
       });
       // 2) Holm step-down: sort ascending, threshold alpha/(k-rank), stop at first non-rejection
@@ -1156,15 +1154,16 @@ function analyseConversion() {
       html += `<div class="scroll-x" style="margin-top:16px">
         <table class="ref-table" style="min-width:560px">
           <thead><tr>
-            <th>Variant</th><th>n</th><th>Rate</th><th>SD</th><th>CV</th>
-            <th>95% CI</th><th>Δ vs A</th><th>P-value</th><th>${T[currentLang].js_holm_col || 'Holm'}</th>
+            <th>${T[currentLang].res_th_variant}</th><th>n</th><th>${T[currentLang].res_th_rate}</th><th>SD</th><th>CV</th>
+            <th>${T[currentLang].res_th_ci.replace('{L}', 100*(1-alpha))}</th><th>Δ vs A</th><th>${T[currentLang].res_th_p}</th><th>${T[currentLang].js_holm_col || 'Holm'}</th>
           </tr></thead><tbody>`;
       variants.forEach((v, i) => {
         const tag = String.fromCharCode(65+i);
         const sd = Math.sqrt(v.p*(1-v.p));
         const cv = sd / v.p;
-        const cilo = ((v.p - 1.96*Math.sqrt(v.p*(1-v.p)/v.n))*100).toFixed(2);
-        const cihi = ((v.p + 1.96*Math.sqrt(v.p*(1-v.p)/v.n))*100).toFixed(2);
+        const zm = normInvCDF(1 - alpha/2);
+        const cilo = ((v.p - zm*Math.sqrt(v.p*(1-v.p)/v.n))*100).toFixed(2);
+        const cihi = ((v.p + zm*Math.sqrt(v.p*(1-v.p)/v.n))*100).toFixed(2);
         let liftTd = '—', pTd = '—', holmTd = '—';
         if (i > 0) {
           const c = comps[i];
@@ -1196,7 +1195,7 @@ function analyseConversion() {
     html+='</div>';
     const box=document.getElementById('conv-result');
     box.innerHTML=html; box.classList.remove('hidden');
-    setTimeout(()=>drawMultiConvChart(variants), 20);
+    setTimeout(()=>drawMultiConvChart(variants, normInvCDF(1 - alpha/2)), 20);
     scrollToResultMobile(box);
   }
 }
@@ -1299,16 +1298,19 @@ function renderDiagnostics(warnings) {
 }
 
 // ── Shared t-test result builder ──
-function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, headerLabel, fmtFn) {
+function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, headerLabel, fmtFn, isRatio = false) {
   const se   = Math.sqrt(A.sd**2/A.n + B.sd**2/B.n);
   const t    = (B.mean - A.mean) / se;
   const df   = (A.sd**2/A.n + B.sd**2/B.n)**2 / ((A.sd**2/A.n)**2/(A.n-1) + (B.sd**2/B.n)**2/(B.n-1));
-  const pVal = tails === 2 ? 2*(1-normCDF(Math.abs(t))) : 1-normCDF(t);
+  // p-value from Student's t with Welch–Satterthwaite df (not the normal approximation)
+  const pVal = tails === 2 ? 2*tSF(Math.abs(t), df) : tSF(t, df);
   const sig  = pVal < alpha;
   const liftPct = (B.mean - A.mean) / A.mean * 100;
   const sigBetter = sig && liftPct > 0;
   const sigWorse  = sig && liftPct < 0;
-  const ci95 = 1.96 * se;
+  const cs = ciSpec(alpha, tails), lvl = cs.level;
+  const ci95 = tInv(cs.q, df) * se;
+  const tq = n => tInv(cs.q, n - 1);   // per-group interval quantile
   const diags = varianceDiagnostics(A, B);
 
   let html = `<div class='ar-header'>${headerLabel}</div><div class='ar-body'>`;
@@ -1317,39 +1319,40 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
                       : sigWorse  ? T[currentLang].js_variant_worse
                       : T[currentLang].js_no_winner;
   html += `<div class="ar-verdict ${verdictClassW}">${verdictTextW}</div>`;
-  html += `<div class="ar-sub">p = ${pVal.toFixed(4)} · α = ${alpha} · ${tails===2?T[currentLang].js_two_sided:T[currentLang].js_one_sided}</div>`;
+  html += `<div class="ar-sub">p = ${pVal.toFixed(4)} · α = ${alpha} · ${tails===2?T[currentLang].js_two_sided:T[currentLang].js_one_sided} · t(${df.toFixed(1)})</div>`;
   html += `<div class="ar-stats">
     <div class="ar-stat"><strong>${fmtFn(A.mean)}</strong>${T[currentLang].js_control_avg}</div>
     <div class="ar-stat"><strong>${fmtFn(B.mean)}</strong>${T[currentLang].js_variant_avg}</div>
     <div class="ar-stat"><strong>${liftPct>0?'+':''}${liftPct.toFixed(1)}%</strong>${T[currentLang].js_rel_lift}</div>
-    <div class="ar-stat"><strong>±${fmtFn(ci95)}</strong>${T[currentLang].js_margin}</div>
+    <div class="ar-stat"><strong>±${fmtFn(ci95)}</strong>${T[currentLang].js_margin.replace('{L}', lvl)}</div>
     <div class="ar-stat"><strong>${A.sd.toFixed(2)} / ${B.sd.toFixed(2)}</strong>${T[currentLang].js_ctrl_var}</div>
     <div class="ar-stat"><strong>${(A.sd/Math.abs(A.mean)).toFixed(2)} / ${(B.sd/Math.abs(B.mean)).toFixed(2)}</strong>${T[currentLang].js_cv_ctrl_var}</div>
   </div>`;
 
   html += renderDiagnostics(diags);
+  if (isRatio) html += `<div class="notice info" style="margin-top:12px"><strong>${T[currentLang].res_ratio_note_b}</strong> ${T[currentLang].res_ratio_note}</div>`;
 
   html += `<div class="res-chart-grid">
     <div class="chart-card" style="margin-bottom:0">
-      <div class="chart-title">Values with 95% confidence intervals</div>
-      <div class="chart-sub">Bars are observed averages; whiskers are CIs. Non-overlapping intervals roughly imply a significant difference.</div>
+      <div class="chart-title">${T[currentLang].res_ci_values_title.replace('{L}', lvl)}</div>
+      <div class="chart-sub">${T[currentLang].res_ci_values_sub}</div>
       <div class="chart-wrap"><canvas id="${chartBarId}"></canvas></div>
     </div>
     <div class="chart-card" style="margin-bottom:0">
-      <div class="chart-title">How your observed difference compares to the null distribution</div>
-      <div class="chart-sub">Under H₀ the difference should sit near zero. The orange marker is what you observed — red areas are rejection zones at α = ${alpha}.</div>
+      <div class="chart-title">${T[currentLang].res_null_title}</div>
+      <div class="chart-sub">${T[currentLang].res_null_sub.replace('{a}', alpha)}</div>
       <div class="chart-wrap"><canvas id="${chartNullId}"></canvas></div>
     </div>
   </div>`;
 
-  const ciAlo = (A.mean - 1.96*A.sd/Math.sqrt(A.n)).toFixed(4);
-  const ciAhi = (A.mean + 1.96*A.sd/Math.sqrt(A.n)).toFixed(4);
-  const ciBlo = (B.mean - 1.96*B.sd/Math.sqrt(B.n)).toFixed(4);
-  const ciBhi = (B.mean + 1.96*B.sd/Math.sqrt(B.n)).toFixed(4);
+  const ciAlo = (A.mean - tq(A.n)*A.sd/Math.sqrt(A.n)).toFixed(4);
+  const ciAhi = (A.mean + tq(A.n)*A.sd/Math.sqrt(A.n)).toFixed(4);
+  const ciBlo = (B.mean - tq(B.n)*B.sd/Math.sqrt(B.n)).toFixed(4);
+  const ciBhi = (B.mean + tq(B.n)*B.sd/Math.sqrt(B.n)).toFixed(4);
   const pDisplay = pVal < 0.0001 ? '< 0.0001' : pVal.toFixed(4);
   html += `<div class="scroll-x" style="margin-top:16px">
     <table class="ref-table" style="min-width:500px">
-      <thead><tr><th>Variant</th><th>n</th><th>Mean</th><th>SD</th><th>CV</th><th>95% CI</th><th>Δ vs A</th><th>P-value</th></tr></thead>
+      <thead><tr><th>${T[currentLang].res_th_variant}</th><th>n</th><th>${T[currentLang].res_th_mean}</th><th>SD</th><th>CV</th><th>${T[currentLang].res_th_ci.replace('{L}', lvl)}</th><th>Δ vs A</th><th>${T[currentLang].res_th_p}</th></tr></thead>
       <tbody>
         <tr>
           <td><span style="color:${RC.P};font-weight:700">◆ A</span></td>
@@ -1390,13 +1393,13 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
   });
 
   setTimeout(() => {
-    const ciA = 1.96 * A.sd / Math.sqrt(A.n);
-    const ciB = 1.96 * B.sd / Math.sqrt(B.n);
+    const ciA = tq(A.n) * A.sd / Math.sqrt(A.n);
+    const ciB = tq(B.n) * B.sd / Math.sqrt(B.n);
     drawBarsCI(chartBarId,
       [{label:'A', subLabel:'CONTROL', val:A.mean, ci:ciA, col:RC.P, colFill:RC.PL},
        {label:'B', subLabel:'', val:B.mean, ci:ciB, col:sig?RC.GR:RC.P, colFill:sig?RC.GRL:RC.PL}],
       fmtFn);
-    drawNullDist(chartNullId, A.mean, B.mean, se, t, alpha, tails, sig, fmtFn);
+    drawNullDist(chartNullId, A.mean, B.mean, se, t, alpha, tails, sig, fmtFn, df);
   }, 20);
 }
 
@@ -1410,7 +1413,7 @@ function analyseContinuous() {
   const alpha = parseFloat(document.querySelector('input[name="ac-alpha"]:checked').value);
   const tails = parseInt(document.querySelector('input[name="ac-tails"]:checked').value);
   runWelchT(A, B, alpha, tails, 'cont-result', 'res-chart-cont-bars', 'res-chart-cont-lift',
-    "Results — Continuous metric (Welch's t-test)", v => v.toFixed(2));
+    T[currentLang].res_hdr_cont, v => v.toFixed(2));
 }
 
 // ── Analyse ratio ──
@@ -1423,7 +1426,7 @@ function analyseRatio() {
   const alpha = parseFloat(document.querySelector('input[name="ar-alpha"]:checked').value);
   const tails = parseInt(document.querySelector('input[name="ar-tails"]:checked').value);
   runWelchT(A, B, alpha, tails, 'ratio-result', 'res-chart-ratio-bars', 'res-chart-ratio-lift',
-    "Results — Ratio metric (Welch's t on aggregated per-user values)", v => v.toFixed(3));
+    T[currentLang].res_hdr_ratio, v => v.toFixed(3), true);
 }
 
 // ── Result charts ────────────────────────────────────
@@ -1912,7 +1915,7 @@ function drawLiftMeter(canvasId, liftPct, ciPct, sig, pVal, alpha) {
 }
 
 // Multi-variant horizontal bar chart
-function drawMultiConvChart(variants) {
+function drawMultiConvChart(variants, zm = 1.96) {
   const c = resCanvas('res-chart-multi-bars'); if (!c) return;
   const { ctx, W, H } = c;
   const pad = { t: 12, b: 12, l: 36, r: 60 };
@@ -1930,7 +1933,7 @@ function drawMultiConvChart(variants) {
   variants.forEach((v, i) => {
     const y = pad.t + gap * (i + 1) + barH * i;
     const tag = String.fromCharCode(65 + i);
-    const ci = 1.96 * Math.sqrt(v.p*(1-v.p)/v.n);
+    const ci = zm * Math.sqrt(v.p*(1-v.p)/v.n);
 
     // bar
     ctx.beginPath();
@@ -1962,9 +1965,9 @@ function drawMultiConvChart(variants) {
   });
 }
 
-function drawConvCharts(A, B, se, z, pVal, sig, alpha, tails) {
-  const ciA = 1.96 * Math.sqrt(A.p*(1-A.p)/A.n);
-  const ciB = 1.96 * Math.sqrt(B.p*(1-B.p)/B.n);
+function drawConvCharts(A, B, se, z, pVal, sig, alpha, tails, zc = 1.96) {
+  const ciA = zc * Math.sqrt(A.p*(1-A.p)/A.n);
+  const ciB = zc * Math.sqrt(B.p*(1-B.p)/B.n);
   drawBarsCI('res-chart-conv-bars',
     [{label:'A', subLabel:'CONTROL', val:A.p, ci:ciA, col:RC.P, colFill:RC.PL},
      {label:'B', subLabel:'', val:B.p, ci:ciB, col:sig?RC.GR:RC.P, colFill:sig?RC.GRL:RC.PL}],
@@ -1973,9 +1976,9 @@ function drawConvCharts(A, B, se, z, pVal, sig, alpha, tails) {
     v => (v*100).toFixed(2)+'%');
 }
 
-function drawContCharts(A, B, se, t, pVal, sig, alpha, ci95, liftPct) {
-  const ciA = 1.96 * A.sd / Math.sqrt(A.n);
-  const ciB = 1.96 * B.sd / Math.sqrt(B.n);
+function drawContCharts(A, B, se, t, pVal, sig, alpha, ci95, liftPct, tails = 2, zc = 1.96) {
+  const ciA = zc * A.sd / Math.sqrt(A.n);
+  const ciB = zc * B.sd / Math.sqrt(B.n);
   drawBarsCI('res-chart-cont-bars',
     [{label:'A', subLabel:'CONTROL', val:A.mean, ci:ciA, col:RC.P, colFill:'rgba(91,80,200,0.25)'},
      {label:'B', subLabel:'', val:B.mean, ci:ciB, col:sig?RC.GR:RC.P, colFill:sig?'rgba(26,122,74,0.3)':'rgba(91,80,200,0.55)'}],
@@ -2069,12 +2072,13 @@ function drawBarsCI(canvasId, bars, fmt) {
 }
 
 // Chart 2: Null distribution of differences + observed marker
-function drawNullDist(canvasId, muA, muB, se, stat, alpha, tails, sig, fmt) {
+function drawNullDist(canvasId, muA, muB, se, stat, alpha, tails, sig, fmt, df) {
   const c = resCanvas(canvasId); if (!c) return;
   const { ctx, W, H } = c;
 
   const diff = muB - muA;           // observed difference
-  const zCrit = normInvCDF(tails === 1 ? 1 - alpha : 1 - alpha / 2);
+  const qCrit = tails === 1 ? 1 - alpha : 1 - alpha / 2;
+  const zCrit = df ? tInv(qCrit, df) : normInvCDF(qCrit);   // t critical value for Welch
   const pad = { t: 36, b: 40, l: 12, r: 12 };
   const cw = W - pad.l - pad.r, ch = H - pad.t - pad.b;
 
