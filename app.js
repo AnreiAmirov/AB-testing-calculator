@@ -932,6 +932,7 @@ function analyseConversion() {
     // Interval matched to the test: two-sided α → (1−α), one-sided α → (1−2α).
     const cs = ciSpec(alpha, tails), zc = normInvCDF(cs.q), lvl = cs.level;
     const ci95pp = zc*se*100;
+    const relTxt = c => T[currentLang].js_rel_ci.replace('{L}', lvl).replace('{lo}', fmtRelPct(c.lo)).replace('{hi}', fmtRelPct(c.hi));
     const preregWarn = preregMDE&&Math.abs(liftPct)<preregMDE&&sig
       ?`<div class="notice warn" style="margin-top:12px"><strong>Note:</strong> Significant, but the observed lift (${liftPct.toFixed(1)}%) is below your pre-registered MDE of ${preregMDE}%. Is this lift meaningful for the business?</div>`:'';
 
@@ -951,7 +952,7 @@ function analyseConversion() {
                        : sigWorse  ? T[currentLang].js_variant_worse
                        : T[currentLang].js_no_winner;
     html += `<div class="ar-verdict ${verdictClass}">${verdictText}</div>`;
-    html += `<div class="ar-sub">p = ${pVal.toFixed(4)} · α = ${alpha} · ${tails===2?T[currentLang].js_two_sided:T[currentLang].js_one_sided}</div>`;
+    html += `<div class="ar-sub">${fmtPval(pVal)} · α = ${alpha} · ${tails===2?T[currentLang].js_two_sided:T[currentLang].js_one_sided}</div>`;
     // Sticky verdict bar — visible only on mobile (CSS hides it on desktop)
     html += `<div class="ar-sticky-verdict">
       <div class="ar-verdict ${verdictClass}">${verdictText}</div>
@@ -960,7 +961,7 @@ function analyseConversion() {
     html += `<div class="ar-stats">
       <div class="ar-stat"><strong>${(A.p*100).toFixed(2)}%</strong>${T[currentLang].js_control_rate}</div>
       <div class="ar-stat"><strong>${(B.p*100).toFixed(2)}%</strong>${T[currentLang].js_variant_rate}</div>
-      <div class="ar-stat"><strong>${liftPct>0?'+':''}${liftPct.toFixed(1)}%</strong>${T[currentLang].js_rel_lift}</div>
+      <div class="ar-stat"><strong>${liftPct>0?'+':''}${liftPct.toFixed(1)}%</strong>${T[currentLang].js_rel_lift}<span class="ar-stat-ci">${relTxt(relLiftCI(A.p, Math.sqrt(A.p*(1-A.p)/A.n), B.p, Math.sqrt(B.p*(1-B.p)/B.n), zc))}</span></div>
       <div class="ar-stat"><strong>±${ci95pp.toFixed(2)} pp</strong>${T[currentLang].js_margin.replace('{L}', lvl)}</div>
     </div>${lowDataWarn}${preregWarn}`;
 
@@ -1104,7 +1105,7 @@ function analyseConversion() {
     const pChi=chi2SF(chi2, df);   // exact chi-squared tail
     const sigChi=pChi<alpha;
     html+=`<div class="ar-verdict ${sigChi?'sig':'insig'}">${sigChi?T[currentLang].js_variants_diff:T[currentLang].js_no_diff}</div>`;
-    html+=`<div class="ar-sub">χ²(${df}) = ${chi2.toFixed(3)}, p = ${pChi.toFixed(4)}</div>`;
+    html+=`<div class="ar-sub">χ²(${df}) = ${chi2.toFixed(3)}, ${fmtPval(pChi)}</div>`;
 
     // Multi-variant bar chart
     html += `<div style="margin-top:16px">
@@ -1298,7 +1299,7 @@ function renderDiagnostics(warnings) {
 }
 
 // ── Shared t-test result builder ──
-function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, headerLabel, fmtFn, isRatio = false) {
+function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, headerLabel, fmtFn, isRatio = false, extraNote = '') {
   const se   = Math.sqrt(A.sd**2/A.n + B.sd**2/B.n);
   const t    = (B.mean - A.mean) / se;
   const df   = (A.sd**2/A.n + B.sd**2/B.n)**2 / ((A.sd**2/A.n)**2/(A.n-1) + (B.sd**2/B.n)**2/(B.n-1));
@@ -1311,6 +1312,7 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
   const cs = ciSpec(alpha, tails), lvl = cs.level;
   const ci95 = tInv(cs.q, df) * se;
   const tq = n => tInv(cs.q, n - 1);   // per-group interval quantile
+  const relTxt = c => T[currentLang].js_rel_ci.replace('{L}', lvl).replace('{lo}', fmtRelPct(c.lo)).replace('{hi}', fmtRelPct(c.hi));
   const diags = varianceDiagnostics(A, B);
 
   let html = `<div class='ar-header'>${headerLabel}</div><div class='ar-body'>`;
@@ -1319,16 +1321,17 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
                       : sigWorse  ? T[currentLang].js_variant_worse
                       : T[currentLang].js_no_winner;
   html += `<div class="ar-verdict ${verdictClassW}">${verdictTextW}</div>`;
-  html += `<div class="ar-sub">p = ${pVal.toFixed(4)} · α = ${alpha} · ${tails===2?T[currentLang].js_two_sided:T[currentLang].js_one_sided} · t(${df.toFixed(1)})</div>`;
+  html += `<div class="ar-sub">${fmtPval(pVal)} · α = ${alpha} · ${tails===2?T[currentLang].js_two_sided:T[currentLang].js_one_sided} · t(${df.toFixed(1)})</div>`;
   html += `<div class="ar-stats">
     <div class="ar-stat"><strong>${fmtFn(A.mean)}</strong>${T[currentLang].js_control_avg}</div>
     <div class="ar-stat"><strong>${fmtFn(B.mean)}</strong>${T[currentLang].js_variant_avg}</div>
-    <div class="ar-stat"><strong>${liftPct>0?'+':''}${liftPct.toFixed(1)}%</strong>${T[currentLang].js_rel_lift}</div>
+    <div class="ar-stat"><strong>${liftPct>0?'+':''}${liftPct.toFixed(1)}%</strong>${T[currentLang].js_rel_lift}<span class="ar-stat-ci">${relTxt(relLiftCI(A.mean, A.sd/Math.sqrt(A.n), B.mean, B.sd/Math.sqrt(B.n), tInv(cs.q, df)))}</span></div>
     <div class="ar-stat"><strong>±${fmtFn(ci95)}</strong>${T[currentLang].js_margin.replace('{L}', lvl)}</div>
     <div class="ar-stat"><strong>${A.sd.toFixed(2)} / ${B.sd.toFixed(2)}</strong>${T[currentLang].js_ctrl_var}</div>
     <div class="ar-stat"><strong>${(A.sd/Math.abs(A.mean)).toFixed(2)} / ${(B.sd/Math.abs(B.mean)).toFixed(2)}</strong>${T[currentLang].js_cv_ctrl_var}</div>
   </div>`;
 
+  html += extraNote;
   html += renderDiagnostics(diags);
   if (isRatio) html += `<div class="notice info" style="margin-top:12px"><strong>${T[currentLang].res_ratio_note_b}</strong> ${T[currentLang].res_ratio_note}</div>`;
 
@@ -1396,7 +1399,7 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
     const ciA = tq(A.n) * A.sd / Math.sqrt(A.n);
     const ciB = tq(B.n) * B.sd / Math.sqrt(B.n);
     drawBarsCI(chartBarId,
-      [{label:'A', subLabel:'CONTROL', val:A.mean, ci:ciA, col:RC.P, colFill:RC.PL},
+      [{label:'A', subLabel:T[currentLang].res_lbl_control, val:A.mean, ci:ciA, col:RC.P, colFill:RC.PL},
        {label:'B', subLabel:'', val:B.mean, ci:ciB, col:sig?RC.GR:RC.P, colFill:sig?RC.GRL:RC.PL}],
       fmtFn);
     drawNullDist(chartNullId, A.mean, B.mean, se, t, alpha, tails, sig, fmtFn, df);
@@ -1412,21 +1415,168 @@ function analyseContinuous() {
   if (!A||!B) { showInlineError('cont-result', T[currentLang].js_err_paste_values); return; }
   const alpha = parseFloat(document.querySelector('input[name="ac-alpha"]:checked').value);
   const tails = parseInt(document.querySelector('input[name="ac-tails"]:checked').value);
+  const L = T[currentLang];
+  if (document.getElementById('cont-cuped-on')?.checked) {
+    // CUPED: needs per-user values in both groups and, for each user, the same metric before the test.
+    const pre = [...blocks].slice(0, 2).map(b => (b.querySelector('.cv-pre-ta')?.value || '').trim().split(/[\s,;]+/).filter(Boolean).map(Number));
+    if (!A.vals || !B.vals) { showInlineError('cont-result', L.cu_err_raw); return; }
+    if (pre.some(p => p.some(v => !isFinite(v))) || pre[0].length !== A.vals.length || pre[1].length !== B.vals.length) {
+      showInlineError('cont-result', L.cu_err_len.replace('{a}', A.vals.length).replace('{b}', B.vals.length).replace('{pa}', pre[0].length).replace('{pb}', pre[1].length));
+      return;
+    }
+    const r = cupedAdjust([{ y: A.vals, x: pre[0] }, { y: B.vals, x: pre[1] }]);
+    const st = v => ({ vals: v, mean: mean(v), sd: Math.sqrt(variance(v)), n: v.length });
+    const raw = welchT(A, B, tails);
+    const note = `<div class="notice info cuped-note" style="margin-top:12px"><strong>CUPED.</strong> ` +
+      L.cu_note.replace('{theta}', r.theta.toFixed(3)).replace('{rho}', r.rho.toFixed(2))
+        .replace('{red}', Math.round(r.varReduction * 100)).replace('{lift}', fmtRelPct(raw.liftPct / 100))
+        .replace('{p}', fmtPval(raw.p)) + `</div>`;
+    runWelchT(st(r.adj[0]), st(r.adj[1]), alpha, tails, 'cont-result', 'res-chart-cont-bars', 'res-chart-cont-lift',
+      L.res_hdr_cont + ' · CUPED', v => v.toFixed(2), false, note);
+    return;
+  }
   runWelchT(A, B, alpha, tails, 'cont-result', 'res-chart-cont-bars', 'res-chart-cont-lift',
-    T[currentLang].res_hdr_cont, v => v.toFixed(2));
+    L.res_hdr_cont, v => v.toFixed(2));
+}
+// Show or hide the "before the test" inputs used by CUPED.
+function toggleCuped(on) {
+  const cb = document.getElementById('cont-cuped-on'); if (cb) cb.checked = on;
+  document.querySelectorAll('#analyse-section-continuous .cv-pre-field, #cont-cuped-hint').forEach(e => e.style.display = on ? '' : 'none');
+  const box = document.getElementById('cont-result'); if (box) box.classList.add('hidden');
+}
+
+// p-value for result headers: very small values read "p < 0.0001" rather than "p = 0.0000".
+function fmtPval(p) { return p < 0.0001 ? 'p < 0.0001' : 'p = ' + p.toFixed(4); }
+
+// Relative change as a signed percent; two decimals near zero so −0.02% does not print as −0.0%.
+function fmtRelPct(v) {
+  const x = v * 100, d = Math.abs(x) < 1 ? 2 : 1, r = x.toFixed(d);
+  return (Number(r) > 0 ? '+' : Number(r) < 0 ? '' : '') + r.replace(/^-0\.0+$/, '0.00').replace('-', '−') + '%';
 }
 
 // ── Analyse ratio ──
+// Two methods: "delta" — ratio of totals Σx/Σy with a delta-method SE (the usual AOV / CTR),
+// "peruser" — mean of per-user ratios with Welch's t (a different quantity).
+let ratioMode = 'delta', ratioInput = 'pairs';
+function setRatioMode(m) {
+  ratioMode = m;
+  document.querySelectorAll('.rd-mode-btn').forEach(b => { const on = b.dataset.rmode === m; b.classList.toggle('active', on); b.setAttribute('aria-checked', on); });
+  const show = (id, on) => { const e = document.getElementById(id); if (e) e.style.display = on ? '' : 'none'; };
+  show('ratio-delta', m === 'delta'); show('ratio-peruser', m === 'peruser'); show('ratio-peruser-warn', m === 'peruser');
+  show('ratio-up-hint-delta', m === 'delta'); show('ratio-up-hint-peruser', m === 'peruser');
+  const box = document.getElementById('ratio-result'); if (box) box.classList.add('hidden');
+}
+function setRatioInput(k) {
+  ratioInput = k;
+  document.querySelectorAll('.rd-in-btn').forEach(b => b.classList.toggle('active', b.dataset.rin === k));
+  document.querySelectorAll('#ratio-delta .rd-pairs').forEach(e => e.style.display = k === 'pairs' ? '' : 'none');
+  document.querySelectorAll('#ratio-delta .rd-sums').forEach(e => e.style.display = k === 'sums' ? '' : 'none');
+  document.getElementById('rd-hint-pairs').style.display = k === 'pairs' ? '' : 'none';
+  document.getElementById('rd-hint-sums').style.display = k === 'sums' ? '' : 'none';
+}
+// Returns sufficient statistics {n,sx,sy,sxx,syy,sxy}, or {err} with an i18n key.
+function parseDeltaGroup(el) {
+  if (ratioInput === 'sums') {
+    const g = c => parseFloat(el.querySelector('.rd-' + c).value);
+    const s = { n: g('n'), sx: g('sx'), sy: g('sy'), sxx: g('sxx'), syy: g('syy'), sxy: g('sxy') };
+    if (Object.values(s).some(v => !isFinite(v)) || s.n < 2) return { err: 'rd_err_sums' };
+    if (s.sy <= 0) return { err: 'rd_err_zero_den' };
+    return s;
+  }
+  const lines = el.querySelector('.rd-pairs').value.split(/\n+/).map(l => l.trim()).filter(Boolean);
+  const pairs = [];
+  for (const l of lines) {
+    const p = l.split(/[\s,;\t]+/).map(Number);
+    if (p.length < 2 || !isFinite(p[0]) || !isFinite(p[1]) || p[1] < 0) return { err: 'rd_err_pairs' };
+    pairs.push([p[0], p[1]]);
+  }
+  if (pairs.length < 2) return { err: 'rd_err_pairs' };
+  const s = ratioSums(pairs);
+  if (s.sy <= 0) return { err: 'rd_err_zero_den' };
+  return s;
+}
 function analyseRatio() {
+  const alpha = parseFloat(document.querySelector('input[name="ar-alpha"]:checked').value);
+  const tails = parseInt(document.querySelector('input[name="ar-tails"]:checked').value);
+  if (ratioMode === 'delta') {
+    const g = document.querySelectorAll('#ratio-delta .rd-group');
+    const A = parseDeltaGroup(g[0]), B = parseDeltaGroup(g[1]);
+    const e = A.err || B.err;
+    if (e) { showInlineError('ratio-result', T[currentLang][e]); return; }
+    runDeltaRatio(A, B, alpha, tails);
+    return;
+  }
   const blocks = document.querySelectorAll('#ratio-variants .cont-variant-block');
   if (blocks.length < 2) { showInlineError('ratio-result', T[currentLang].js_err_need_two); return; }
   const A = parseBlock(blocks[0]);
   const B = parseBlock(blocks[1]);
   if (!A||!B) { showInlineError('ratio-result', T[currentLang].js_err_paste_ratio); return; }
-  const alpha = parseFloat(document.querySelector('input[name="ar-alpha"]:checked').value);
-  const tails = parseInt(document.querySelector('input[name="ar-tails"]:checked').value);
   runWelchT(A, B, alpha, tails, 'ratio-result', 'res-chart-ratio-bars', 'res-chart-ratio-lift',
     T[currentLang].res_hdr_ratio, v => v.toFixed(3), true);
+}
+function runDeltaRatio(sA, sB, alpha, tails) {
+  const L = T[currentLang];
+  const r = ratioDeltaTest(sA, sB, tails), A = r.A, B = r.B;
+  const sig = r.p < alpha, better = sig && r.diff > 0, worse = sig && r.diff < 0;
+  const cs = ciSpec(alpha, tails), zc = normInvCDF(cs.q), lvl = cs.level;
+  const rel = relLiftCI(A.R, A.se, B.R, B.se, zc);
+  const f = v => Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(3);
+  const pct = v => fmtRelPct(v);
+  const vClass = better ? 'sig' : worse ? 'worse' : 'insig';
+  const vText = better ? L.js_ship : worse ? L.js_variant_worse : L.js_no_winner;
+  let html = `<div class='ar-header'>${L.res_hdr_ratio_delta}</div><div class='ar-body'>`;
+  html += `<div class="ar-verdict ${vClass}">${vText}</div>`;
+  html += `<div class="ar-sub">${fmtPval(r.p)} · α = ${alpha} · ${tails===2?L.js_two_sided:L.js_one_sided} · z = ${r.z.toFixed(2)}</div>`;
+  html += `<div class="ar-stats">
+    <div class="ar-stat"><strong>${f(A.R)}</strong>${L.rd_ratio_a}</div>
+    <div class="ar-stat"><strong>${f(B.R)}</strong>${L.rd_ratio_b}</div>
+    <div class="ar-stat"><strong>${pct(rel.rel)}</strong>${L.js_rel_lift}<span class="ar-stat-ci">${L.js_rel_ci.replace('{L}', lvl).replace('{lo}', pct(rel.lo)).replace('{hi}', pct(rel.hi))}</span></div>
+    <div class="ar-stat"><strong>±${f(zc * r.se)}</strong>${L.js_margin.replace('{L}', lvl)}</div>
+  </div>`;
+  html += `<div class="notice info" style="margin-top:12px"><strong>${L.rd_note_b}</strong> ${L.rd_note}</div>`;
+  html += `<div class="res-chart-grid">
+    <div class="chart-card" style="margin-bottom:0">
+      <div class="chart-title">${L.res_ci_ratio_title.replace('{L}', lvl)}</div>
+      <div class="chart-sub">${L.res_ci_ratio_sub}</div>
+      <div class="chart-wrap"><canvas id="res-chart-ratio-bars"></canvas></div>
+    </div>
+    <div class="chart-card" style="margin-bottom:0">
+      <div class="chart-title">${L.res_null_title}</div>
+      <div class="chart-sub">${L.res_null_sub.replace('{a}', alpha)}</div>
+      <div class="chart-wrap"><canvas id="res-chart-ratio-lift"></canvas></div>
+    </div>
+  </div>`;
+  const row = (tag, g, extra) => `<tr${extra.bg}><td><span style="color:${extra.col};font-weight:700">${tag}</span></td>
+    <td>${g.n.toLocaleString()}</td><td>${f(g.meanX * g.n)}</td><td>${f(g.meanY * g.n)}</td><td><strong>${f(g.R)}</strong></td>
+    <td>[${f(g.R - zc * g.se)}, ${f(g.R + zc * g.se)}]</td><td>${extra.d}</td><td>${extra.p}</td></tr>`;
+  const pDisp = r.p < 0.0001 ? '< 0.0001' : r.p.toFixed(4);
+  const col = better ? RC.GR : worse ? RC.RED : RC.MUTED;
+  html += `<div class="scroll-x" style="margin-top:16px"><table class="ref-table" style="min-width:560px">
+    <thead><tr><th>${L.res_th_variant}</th><th>${L.rd_th_users}</th><th>Σx</th><th>Σy</th><th>${L.rd_th_ratio}</th><th>${L.res_th_ci.replace('{L}', lvl)}</th><th>Δ vs A</th><th>${L.res_th_p}</th></tr></thead>
+    <tbody>${row('◆ A', A, { bg: '', col: RC.P, d: '—', p: '—' })}
+    ${row((better ? '★' : worse ? '▼' : '◆') + ' B', B, { bg: '', col: better ? RC.GR : worse ? RC.RED : RC.P, d: `<span style="color:${col};font-weight:600">${pct(r.liftPct / 100)}</span>`, p: `<span style="color:${col};font-weight:600">${pDisp}</span>` })}</tbody></table></div>`;
+  html += better
+    ? `<div class="notice success" style="margin-top:12px"><strong>${L.js_before_ship}</strong><ul style="margin-top:6px;padding-left:16px"><li>${L.js_guardrails}</li><li>${L.js_segments}</li></ul></div>`
+    : `<div class="notice info" style="margin-top:12px"><strong>${L.js_not_sig}</strong> ${L.js_keep_running}</div>`;
+  html += '</div>';
+  const box = document.getElementById('ratio-result');
+  box.innerHTML = html; box.classList.remove('hidden');
+  scrollToResultMobile(box);
+  saveRecentResult({
+    type: L.res_hdr_ratio_delta, verdict: vText, status: better ? 'win' : worse ? 'lose' : 'neutral',
+    meta: `${f(B.R)} vs ${f(A.R)} · ${pct(rel.rel)} · p=${r.p.toFixed(3)}`,
+    inputs: [
+      { k: L.ri_control, v: `${f(A.R)} (n=${A.n.toLocaleString()})` },
+      { k: L.ri_variant, v: `${f(B.R)} (n=${B.n.toLocaleString()})` },
+      { k: L.ri_settings, v: `α=${alpha}, ${tails===2?L.js_two_sided:L.js_one_sided}` },
+    ],
+  });
+  setTimeout(() => {
+    drawBarsCI('res-chart-ratio-bars',
+      [{ label: 'A', subLabel: L.res_lbl_control, val: A.R, ci: zc * A.se, col: RC.P, colFill: RC.PL },
+       { label: 'B', subLabel: '', val: B.R, ci: zc * B.se, col: sig ? RC.GR : RC.P, colFill: sig ? RC.GRL : RC.PL }], f);
+    drawNullDist('res-chart-ratio-lift', A.R, B.R, r.se, r.z, alpha, tails, sig, f);
+  }, 20);
 }
 
 // ── Result charts ────────────────────────────────────
@@ -1969,7 +2119,7 @@ function drawConvCharts(A, B, se, z, pVal, sig, alpha, tails, zc = 1.96) {
   const ciA = zc * Math.sqrt(A.p*(1-A.p)/A.n);
   const ciB = zc * Math.sqrt(B.p*(1-B.p)/B.n);
   drawBarsCI('res-chart-conv-bars',
-    [{label:'A', subLabel:'CONTROL', val:A.p, ci:ciA, col:RC.P, colFill:RC.PL},
+    [{label:'A', subLabel:T[currentLang].res_lbl_control, val:A.p, ci:ciA, col:RC.P, colFill:RC.PL},
      {label:'B', subLabel:'', val:B.p, ci:ciB, col:sig?RC.GR:RC.P, colFill:sig?RC.GRL:RC.PL}],
     v => (v*100).toFixed(2)+'%');
   drawNullDist('res-chart-conv-lift', A.p, B.p, se, z, alpha, tails, sig,
@@ -1980,7 +2130,7 @@ function drawContCharts(A, B, se, t, pVal, sig, alpha, ci95, liftPct, tails = 2,
   const ciA = zc * A.sd / Math.sqrt(A.n);
   const ciB = zc * B.sd / Math.sqrt(B.n);
   drawBarsCI('res-chart-cont-bars',
-    [{label:'A', subLabel:'CONTROL', val:A.mean, ci:ciA, col:RC.P, colFill:'rgba(91,80,200,0.25)'},
+    [{label:'A', subLabel:T[currentLang].res_lbl_control, val:A.mean, ci:ciA, col:RC.P, colFill:'rgba(91,80,200,0.25)'},
      {label:'B', subLabel:'', val:B.mean, ci:ciB, col:sig?RC.GR:RC.P, colFill:sig?'rgba(26,122,74,0.3)':'rgba(91,80,200,0.55)'}],
     v => v.toFixed(2));
   drawNullDist('res-chart-cont-lift', A.mean, B.mean, se, t, alpha, tails, sig,
@@ -2130,7 +2280,7 @@ function drawNullDist(canvasId, muA, muB, se, stat, alpha, tails, sig, fmt, df) 
     ctx.setLineDash([]);
     ctx.font = '9px Inter,system-ui,sans-serif'; ctx.textAlign = 'center';
     ctx.fillStyle = RC.MUTED;
-    const lbl = i === 0 ? `−${zCrit.toFixed(2)} SE` : `+${zCrit.toFixed(2)} SE (critical)`;
+    const lbl = i === 0 ? `−${zCrit.toFixed(2)} SE` : `+${zCrit.toFixed(2)} SE (${T[currentLang].res_lbl_critical})`;
     ctx.fillText(lbl, toX(cx), pad.t - 20);
   });
 
@@ -2154,7 +2304,7 @@ function drawNullDist(canvasId, muA, muB, se, stat, alpha, tails, sig, fmt, df) 
   // Observed label — clamped within canvas bounds
   ctx.font = 'bold 9px Inter,system-ui,sans-serif';
   ctx.fillStyle = obsCol;
-  const obsLabel = `Observed: ${fmt(diff)}`;
+  const obsLabel = `${T[currentLang].res_lbl_observed}: ${fmt(diff)}`;
   const obsLabelW = ctx.measureText(obsLabel).width;
   let obsLabelX, obsAlign;
   if (obsX + 6 + obsLabelW > W - pad.r) {
@@ -2171,7 +2321,7 @@ function drawNullDist(canvasId, muA, muB, se, stat, alpha, tails, sig, fmt, df) 
   const ticks = narrow ? [xMin, 0, xMax] : [xMin, critL, 0, critR, xMax];
   const tickLabels = narrow
     ? [fmt(xMin), `${fmt(0)}`, fmt(xMax)]
-    : [fmt(xMin), fmt(critL), `${fmt(0)} (no diff)`, fmt(critR), fmt(xMax)];
+    : [fmt(xMin), fmt(critL), `${fmt(0)} (${T[currentLang].res_lbl_nodiff})`, fmt(critR), fmt(xMax)];
   ticks.forEach((v, i) => {
     const tx = toX(v);
     if (tx > pad.l + 4 && tx < W - pad.r - 4)
@@ -2191,7 +2341,10 @@ const UP_SYN = {
   group:     ['group','variant','arm','bucket','cohort','test_group','testgroup','гру\u043fпа','группа','вариант','когорта'],
   converted: ['converted','conversion','convert','success','is_converted','converts','purchased','конверсия','конверсии','целевое'],
   value:     ['value','metric','revenue','amount','val','score','spend','arpu','значение','выручка','сумма','метрика'],
-  exposed:   ['exposed','users','n','count','sample','sample_size','visitors','impressions','показы','пользователи','выборка']
+  exposed:   ['exposed','users','n','count','sample','sample_size','visitors','impressions','показы','пользователи','выборка'],
+  pre:       ['pre','before','pre_value','value_before','pre_period','baseline','covariate','до_теста','до'],
+  numerator:   ['numerator','num','x','клики','clicks','successes','успешные','числитель'],
+  denominator: ['denominator','den','y','orders','sessions','views','attempts','заказы','сессии','просмотры','попытки','знаменатель']
 };
 
 function upNorm(h) { return String(h == null ? '' : h).trim().toLowerCase().replace(/[\s\-.]+/g, '_'); }
@@ -2336,6 +2489,46 @@ function parseUploadedData(rows, metric) {
     return;
   }
 
+  // ── Ratio of totals: numerator + denominator per user ───────────────
+  if (metric === 'ratio' && ratioMode === 'delta') {
+    const ni = upFindCol(headers, 'numerator') >= 0 ? upFindCol(headers, 'numerator') : vi;
+    const di = upFindCol(headers, 'denominator');
+    if (ni < 0 || di < 0) {
+      upStatus(metric, 'up-err', L.up_err_noratio || 'Need a numerator column (numerator / revenue / clicks) and a denominator column (denominator / orders / sessions / views).');
+      return;
+    }
+    const pairs = {}; let skipped = 0;
+    for (const r of body) {
+      const x = Number(r[ni]), y = Number(r[di]);
+      if (!isFinite(x) || !isFinite(y) || y < 0) { skipped++; continue; }
+      (pairs[String(r[gi]).trim()] = pairs[String(r[gi]).trim()] || []).push(x + ' ' + y);
+    }
+    const groups = Object.keys(pairs);
+    if (groups.length < 2) {
+      upStatus(metric, 'up-err', (L.up_err_groups || 'Need exactly 2 groups, found {k}: {g}').replace('{k}', groups.length).replace('{g}', groups.join(', ')));
+      return;
+    }
+    groups.sort((a, b) => {
+      const ca = /^(control|контроль|a)$/i.test(a) ? -1 : 0, cb = /^(control|контроль|a)$/i.test(b) ? -1 : 0;
+      return ca !== cb ? ca - cb : String(a).localeCompare(String(b));
+    });
+    const use = groups.slice(0, 2);
+    setRatioInput('pairs');
+    const tas = document.querySelectorAll('#ratio-delta .rd-pairs');
+    use.forEach((g, i) => { if (tas[i]) tas[i].value = pairs[g].join('\n'); });
+    let html = '<div class="up-ok-head">' + (L.up_ok || '✓ Loaded {n} rows').replace('{n}', body.length.toLocaleString()) + '</div>';
+    html += '<table class="up-summary"><tr><th>' + (L.up_col_group || 'Group') + '</th><th>' + (L.up_col_n || 'Users') + '</th><th>Σx</th><th>Σy</th><th>' + (L.rd_th_ratio || 'Ratio') + '</th></tr>';
+    use.forEach(g => {
+      const s = ratioSums(pairs[g].map(p => p.split(' ').map(Number)));
+      html += `<tr><td>${g}</td><td>${s.n.toLocaleString()}</td><td>${s.sx.toFixed(1)}</td><td>${s.sy.toFixed(1)}</td><td>${(s.sx / s.sy).toFixed(3)}</td></tr>`;
+    });
+    html += '</table>';
+    if (groups.length > 2) html += '<div class="up-warn">' + (L.up_warn_extra || '{k} groups found — used the first two: {g}').replace('{k}', groups.length).replace('{g}', use.join(', ')) + '</div>';
+    if (skipped) html += '<div class="up-warn">' + (L.up_warn_skipped || ic('alert') + ' {k} rows skipped (value was not a number).').replace('{k}', skipped) + '</div>';
+    upStatus(metric, 'up-ok', html);
+    return;
+  }
+
   // ── Continuous / Ratio ──────────────────────────────────────────────
   if (vi < 0) {
     // The file may be perfectly valid — just loaded into the wrong tab.
@@ -2348,14 +2541,19 @@ function parseUploadedData(rows, metric) {
     upStatus(metric, 'up-err', L.up_err_novalue || 'No value column found. Expected "value" (or revenue / amount / значение) with one number per user.');
     return;
   }
-  const vals = {};
+  const vals = {}, pres = {};
+  // CUPED: a column with the same metric before the test ("pre", "spend_before", "revenue_pre", "выручка_до" ...)
+  let pi = metric === 'continuous' ? upFindCol(headers, 'pre') : -1;
+  if (metric === 'continuous' && pi < 0) pi = headers.findIndex((h, i) => i !== vi && /(^pre_|_pre$|_before$|^before_|_до$|_до_теста$)/.test(upNorm(h)));
   let skipped = 0, binaryOnly = true;
   for (const r of body) {
     const g = String(r[gi]).trim();
     const v = Number(r[vi]);
-    if (!isFinite(v)) { skipped++; continue; }
+    const x = pi >= 0 ? Number(r[pi]) : 0;
+    if (!isFinite(v) || !isFinite(x) || (pi >= 0 && (r[pi] === '' || r[pi] == null))) { skipped++; continue; }
     if (v !== 0 && v !== 1) binaryOnly = false;
     (vals[g] = vals[g] || []).push(v);
+    if (pi >= 0) (pres[g] = pres[g] || []).push(x);
   }
   const groups = Object.keys(vals).filter(g => vals[g].length);
   if (groups.length < 2) {
@@ -2377,6 +2575,11 @@ function parseUploadedData(rows, metric) {
       tas[i].dispatchEvent(new Event('input', { bubbles: true }));
     }
   });
+  if (metric === 'continuous') {
+    const pts = document.querySelectorAll('#analyse-section-continuous .cv-pre-ta');
+    use.forEach((g, i) => { if (pts[i]) pts[i].value = pi >= 0 ? pres[g].join(', ') : ''; });
+    toggleCuped(pi >= 0);
+  }
   let html = '<div class="up-ok-head">' + (L.up_ok || '✓ Loaded {n} rows').replace('{n}', body.length.toLocaleString()) + '</div>';
   html += '<table class="up-summary"><tr><th>' + (L.up_col_group || 'Group') + '</th><th>' + (L.up_col_n || 'Users') + '</th><th>' + (L.up_col_mean || 'Mean') + '</th><th>' + (L.up_col_sd || 'SD') + '</th></tr>';
   use.forEach(g => {
@@ -2386,6 +2589,7 @@ function parseUploadedData(rows, metric) {
     html += `<tr><td>${g}</td><td>${a.length.toLocaleString()}</td><td>${m.toFixed(2)}</td><td>${sd.toFixed(2)}</td></tr>`;
   });
   html += '</table>';
+  if (pi >= 0) html += '<div class="up-ok-head" style="margin-top:8px">' + (L.cu_up_found || '✓ CUPED: column "{c}" used as the metric before the test').replace('{c}', String(headers[pi])) + '</div>';
   if (binaryOnly) html += '<div class="up-warn">' + (L.up_warn_binary || ic('alert') + ' All values are 0/1 — this looks like a conversion metric. Switch to the Conversion tab for the correct test.') + '</div>';
   if (skipped) html += '<div class="up-warn">' + (L.up_warn_skipped || ic('alert') + ' {k} rows skipped (value was not a number).').replace('{k}', skipped) + '</div>';
   if (groups.length > 2) html += '<div class="up-warn">' + (L.up_warn_extra || ic('alert') + ' {k} groups found — used the first two: {g}').replace('{k}', groups.length).replace('{g}', use.join(', ')) + '</div>';

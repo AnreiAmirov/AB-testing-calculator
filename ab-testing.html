@@ -87,12 +87,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<link rel="stylesheet" href="styles.css?v=7165aefb">
+<link rel="stylesheet" href="styles.css?v=17fe08cc">
 </head>
 <body>
 
 <!-- ── Header ── -->
-<!--TOPBAR--><div class="topbar"><div class="topbar-in"><a class="tb-brand" href="index.html"><span class="tb-logo"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19v-8M12 19V5M19 19v-6"/></svg></span><span data-i18n="home_brand">Data for Everyone</span></a><nav class="tb-nav" aria-label="Sections"><a class="tb-link on" href="ab-testing.html" aria-current="page"><span data-i18n="tb_calc">Calculator</span></a><a class="tb-link" href="ab-theory.html"><span data-i18n="tb_theory">A/B theory</span></a><a class="tb-link" href="causal.html"><span data-i18n="tb_causal">Causal inference</span></a><a class="tb-link" href="python.html"><span data-i18n="tb_py">Python</span></a><a class="tb-link" href="sql.html"><span data-i18n="tb_sql">SQL</span></a><a class="tb-link" href="algorithms.html"><span data-i18n="tb_alg">Algorithms</span></a></nav><div class="tb-ctrl"><button class="tb-btn share-btn" onclick="copyShareLink()" aria-label="Copy shareable link" title="Copy link"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg><span class="sr-only" data-i18n="btn_share">Share</span></button><button class="tb-btn lang-toggle" onclick="toggleLang()" aria-label="Switch language" id="lang-btn"><span id="lang-label">RU</span></button><button class="tb-btn theme-toggle" onclick="toggleTheme()" aria-label="Dark" title="Dark"><span class="theme-toggle-icon" id="theme-icon"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span><span class="sr-only" id="theme-label" data-i18n="theme_dark">Dark</span></button></div></div></div><!--/TOPBAR-->
+<!--TOPBAR--><div class="topbar"><div class="topbar-in"><a class="tb-brand" href="index.html"><span class="tb-logo"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19v-8M12 19V5M19 19v-6"/></svg></span><span data-i18n="home_brand">Data for Everyone</span></a><nav class="tb-nav" aria-label="Sections"><a class="tb-link on" href="ab-testing.html" aria-current="page"><span data-i18n="tb_calc">Calculator</span></a><a class="tb-link" href="ab-theory.html"><span data-i18n="tb_theory">A/B theory</span></a><a class="tb-link" href="ab-cases.html"><span data-i18n="tb_cases">Cases</span></a><a class="tb-link" href="causal.html"><span data-i18n="tb_causal">Causal inference</span></a><a class="tb-link" href="python.html"><span data-i18n="tb_py">Python</span></a><a class="tb-link" href="sql.html"><span data-i18n="tb_sql">SQL</span></a><a class="tb-link" href="algorithms.html"><span data-i18n="tb_alg">Algorithms</span></a></nav><div class="tb-ctrl"><button class="tb-btn share-btn" onclick="copyShareLink()" aria-label="Copy shareable link" title="Copy link"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg><span class="sr-only" data-i18n="btn_share">Share</span></button><button class="tb-btn lang-toggle" onclick="toggleLang()" aria-label="Switch language" id="lang-btn"><span id="lang-label">RU</span></button><button class="tb-btn theme-toggle" onclick="toggleTheme()" aria-label="Dark" title="Dark"><span class="theme-toggle-icon" id="theme-icon"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span><span class="sr-only" id="theme-label" data-i18n="theme_dark">Dark</span></button></div></div></div><!--/TOPBAR-->
 <header class="site-header">
   <div class="site-header-inner">
     <nav class="crumbs" aria-label="Breadcrumb">
@@ -513,7 +513,7 @@
           <span style="font-weight:600;font-size:0.875rem;display:block;margin-bottom:2px;color:var(--accent)" data-i18n="plan_ratio_label">Ratio metric</span>
           <span style="font-size:0.75rem;color:var(--ink-muted)" data-i18n="plan_ratio_desc">Rate with varying denominator — AOV, CTR per session, items per order</span>
         </div>
-        <span class="plan-metric-badge">t (aggregated)</span>
+        <span class="plan-metric-badge">delta · t</span>
       </button>
 
     </div>
@@ -632,7 +632,7 @@
             <input type="file" accept=".xlsx,.xls,.csv" onchange="handleExcelFile(this.files[0],'continuous')">
             <div class="upload-zone-icon"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
             <span class="upload-zone-label" data-i18n="lbl_upload">Upload Excel / CSV file</span>
-            <span class="upload-zone-hint" data-i18n="up_hint_cont">One row per user with <code>group</code> and <code>value</code>. Columns are auto-detected.</span>
+            <span class="upload-zone-hint" data-i18n="up_hint_cont">One row per user with <code>group</code> and <code>value</code>. Columns are auto-detected. For CUPED, add the metric before the test, e.g. <code>value_before</code>.</span>
           </div>
           <div id="cont-upload-status"></div>
           <div style="display:flex;align-items:center;gap:8px;margin:10px 0">
@@ -641,6 +641,8 @@
             <hr style="flex:1;border:none;border-top:1px solid var(--border)">
           </div>
           <p style="font-size:0.75rem;color:var(--ink-muted);margin-bottom:14px" data-i18n="cont_hint">Each value = one user's metric (e.g. their total revenue that week).</p>
+          <label class="cuped-toggle"><input type="checkbox" id="cont-cuped-on" onchange="toggleCuped(this.checked)"> <span data-i18n="cu_toggle">CUPED: add the same metric from before the test</span></label>
+          <p class="cuped-hint" id="cont-cuped-hint" style="display:none" data-i18n="cu_hint">For each user, enter the same metric over a period before the test, in the same order as the values above. CUPED removes the part of the noise that past behaviour explains; the effect itself does not change. Use only data from before the test started.</p>
           <div id="cont-variants">
             <div class="cont-variant-block" data-tag="A">
               <div style="font-family:'JetBrains Mono',monospace;font-size:0.75rem;font-weight:600;color:var(--accent);margin-bottom:6px">A <span style="font-weight:400;color:var(--ink-faint);font-size:0.75rem" data-i18n="lbl_control">(control)</span></div>
@@ -648,6 +650,10 @@
                 <label data-i18n="lbl_per_user_values">Per-user values <span class="tip" data-i18n="tip_sep">comma or space separated</span></label>
                 <textarea class="cv-raw-ta" rows="3" placeholder="42.1, 38.5, 0, 55.2, 12.0, 0, 71.3 ..." style="width:100%;padding:8px 10px;border:1.5px solid var(--border-strong);border-radius:var(--radius-sm);font-family:'JetBrains Mono',monospace;font-size:0.875rem;resize:vertical;background:#fff"></textarea>
               </div>
+               <div class="field mt-8 cv-pre-field" style="display:none">
+                 <label><span data-i18n="cu_pre_lbl">Same users before the test</span> <span class="tip" data-i18n="cu_pre_tip">same order as above</span></label>
+                 <textarea class="cv-pre-ta" rows="2" placeholder="40.0, 35.2, 0, 50.1, 10.4, 3.0, 66.8 ..."></textarea>
+               </div>
               <div class="form-row cols-3 mt-8" id="cont-summary-A" style="display:none">
                 <div class="field"><label data-i18n="lbl_mean">Mean</label><input type="number" class="cv-mean" step="0.0001" placeholder="auto"></div>
                 <div class="field"><label data-i18n="lbl_sd">SD</label><input type="number" class="cv-sd" step="0.0001" min="0" placeholder="auto"></div>
@@ -664,6 +670,10 @@
                 <label><span data-i18n="lbl_per_user_values">Per-user values</span> <span class="tip" data-i18n="tip_sep">comma or space separated</span></label>
                 <textarea class="cv-raw-ta" rows="3" placeholder="45.0, 41.2, 0, 58.0, 14.5, 0, 80.1 ..." style="width:100%;padding:8px 10px;border:1.5px solid var(--border-strong);border-radius:var(--radius-sm);font-family:'JetBrains Mono',monospace;font-size:0.875rem;resize:vertical;background:#fff"></textarea>
               </div>
+               <div class="field mt-8 cv-pre-field" style="display:none">
+                 <label><span data-i18n="cu_pre_lbl">Same users before the test</span> <span class="tip" data-i18n="cu_pre_tip">same order as above</span></label>
+                 <textarea class="cv-pre-ta" rows="2" placeholder="40.0, 35.2, 0, 50.1, 10.4, 3.0, 66.8 ..."></textarea>
+               </div>
               <div class="form-row cols-3 mt-8" id="cont-summary-B" style="display:none">
                 <div class="field"><label data-i18n="lbl_mean">Mean</label><input type="number" class="cv-mean" step="0.0001" placeholder="auto"></div>
                 <div class="field"><label data-i18n="lbl_sd">SD</label><input type="number" class="cv-sd" step="0.0001" min="0" placeholder="auto"></div>
@@ -705,7 +715,7 @@
 
   <!-- ── RATIO (aggregated per user, t-test) ── -->
   <div id="analyse-section-ratio" class="hidden">
-    <div class="notice warn" style="margin-bottom:16px">
+    <div class="notice warn" id="ratio-peruser-warn" style="margin-bottom:16px;display:none">
       <strong data-i18n="ratio_agg_title">Aggregate to one value per user before pasting.</strong>
       <span data-i18n="ratio_warn_body">For AOV: each user's total revenue ÷ their number of orders. For CTR per session: each user's total clicks ÷ their total sessions. Running a t-test on raw transaction rows (not aggregated) inflates false positives by 2–10×.</span>
       <details class="disclosure" style="margin-top:8px;background:transparent;border:none;padding:0">
@@ -720,12 +730,17 @@
     <div class="analyse-layout">
       <div class="analyse-sidebar">
         <div class="card">
-          <div class="card-title" data-i18n="step2_variant_agg">Step 2 · Variant data (aggregated per user)</div>
+          <div class="card-title" data-i18n="step2_ratio_data">Step 2 · Variant data</div>
+          <div class="rd-mode" role="radiogroup" aria-label="Ratio method">
+            <button type="button" class="rd-mode-btn active" data-rmode="delta" role="radio" aria-checked="true" onclick="setRatioMode('delta')"><strong data-i18n="rd_mode_delta">Ratio of totals</strong><span data-i18n="rd_mode_delta_sub">Σ revenue ÷ Σ orders · delta method</span></button>
+            <button type="button" class="rd-mode-btn" data-rmode="peruser" role="radio" aria-checked="false" onclick="setRatioMode('peruser')"><strong data-i18n="rd_mode_peruser">Mean of per-user ratios</strong><span data-i18n="rd_mode_peruser_sub">one ratio per user · Welch's t</span></button>
+          </div>
           <div class="upload-zone" id="ratio-upload-zone" ondragover="event.preventDefault();this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="handleExcelDrop(event,'ratio')">
             <input type="file" accept=".xlsx,.xls,.csv" onchange="handleExcelFile(this.files[0],'ratio')">
             <div class="upload-zone-icon"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div>
             <span class="upload-zone-label" data-i18n="lbl_upload">Upload Excel / CSV file</span>
-            <span class="upload-zone-hint" data-i18n="up_hint_ratio">One row per user with <code>group</code> and <code>value</code> (already aggregated per user). Columns are auto-detected.</span>
+            <span class="upload-zone-hint" id="ratio-up-hint-delta" data-i18n="up_hint_ratio_delta">One row per user with <code>group</code>, <code>numerator</code> and <code>denominator</code> (e.g. revenue and orders). Columns are auto-detected.</span>
+            <span class="upload-zone-hint" id="ratio-up-hint-peruser" style="display:none" data-i18n="up_hint_ratio">One row per user with <code>group</code> and <code>value</code> (already aggregated per user). Columns are auto-detected.</span>
           </div>
           <div id="ratio-upload-status"></div>
           <div style="display:flex;align-items:center;gap:8px;margin:10px 0">
@@ -733,6 +748,44 @@
             <span style="font-size:0.75rem;color:var(--ink-faint);flex-shrink:0" data-i18n="tip_paste">or paste values below</span>
             <hr style="flex:1;border:none;border-top:1px solid var(--border)">
           </div>
+          <div id="ratio-delta">
+            <div class="rd-input-switch">
+              <button type="button" class="btn-ghost rd-in-btn active" data-rin="pairs" onclick="setRatioInput('pairs')" data-i18n="rd_in_pairs">Pairs per user</button>
+              <button type="button" class="btn-ghost rd-in-btn" data-rin="sums" onclick="setRatioInput('sums')" data-i18n="rd_in_sums">Group sums (from SQL)</button>
+            </div>
+            <p class="rd-hint" id="rd-hint-pairs" data-i18n="rd_hint_pairs">One line per user: numerator and denominator, for example revenue and number of orders: <code>2450 3</code>.</p>
+            <p class="rd-hint" id="rd-hint-sums" style="display:none" data-i18n="rd_hint_sums">Six sums per group, where x is the numerator and y the denominator of each user. Users with y = 0 still count in n.</p>
+            <div class="rd-group" data-tag="A">
+              <div class="rd-tag">A <span data-i18n="lbl_control">(control)</span></div>
+              <textarea class="rd-pairs" rows="4" placeholder="2450 3&#10;890 1&#10;0 0&#10;3120 4 ..."></textarea>
+              <div class="rd-sums" style="display:none">
+                <label>n<input type="number" class="rd-n" min="2"></label><label>Σx<input type="number" class="rd-sx"></label><label>Σy<input type="number" class="rd-sy"></label>
+                <label>Σx²<input type="number" class="rd-sxx"></label><label>Σy²<input type="number" class="rd-syy"></label><label>Σxy<input type="number" class="rd-sxy"></label>
+              </div>
+            </div>
+            <hr class="divider">
+            <div class="rd-group" data-tag="B">
+              <div class="rd-tag">B</div>
+              <textarea class="rd-pairs" rows="4" placeholder="2780 3&#10;1010 1&#10;0 0&#10;3300 4 ..."></textarea>
+              <div class="rd-sums" style="display:none">
+                <label>n<input type="number" class="rd-n" min="2"></label><label>Σx<input type="number" class="rd-sx"></label><label>Σy<input type="number" class="rd-sy"></label>
+                <label>Σx²<input type="number" class="rd-sxx"></label><label>Σy²<input type="number" class="rd-syy"></label><label>Σxy<input type="number" class="rd-sxy"></label>
+              </div>
+            </div>
+            <details class="disclosure rd-sql">
+              <summary data-i18n="rd_sql_title">SQL for the six sums</summary>
+              <pre>SELECT grp,
+       count(*)              AS n,
+       sum(revenue)          AS sx,
+       sum(orders)           AS sy,
+       sum(revenue*revenue)  AS sxx,
+       sum(orders*orders)    AS syy,
+       sum(revenue*orders)   AS sxy
+FROM user_totals            -- one row per user for the test period
+GROUP BY grp;</pre>
+            </details>
+          </div>
+          <div id="ratio-peruser" style="display:none">
           <p style="font-size:0.75rem;color:var(--ink-muted);margin-bottom:14px" data-i18n="ratio_hint">Each value = one user's computed ratio (e.g. their AOV or their CTR).</p>
           <div id="ratio-variants">
             <div class="cont-variant-block" data-tag="A">
@@ -767,6 +820,7 @@
               </div>
             </div>
           </div>
+          </div><!-- /ratio-peruser -->
         </div>
       </div>
       <div class="analyse-main">
@@ -802,10 +856,10 @@
 <!-- ══════════════════════════════
      REFERENCE
      ══════════════════════════════ -->
-<script src="stats.js?v=546ab72f"></script>
-<script src="i18n.js?v=164c5450"></script>
+<script src="stats.js?v=d7a7d625"></script>
+<script src="i18n.js?v=47e25750"></script>
 <script src="charts.js?v=cce72c39"></script>
-<script src="app.js?v=a50702f6"></script>
+<script src="app.js?v=a45e7e27"></script>
 <script src="daily.js?v=1f119e4e"></script>
 </body>
 </html>

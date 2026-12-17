@@ -9,6 +9,8 @@
  *   tSF(t,df), tInv(p,df)           — Student t upper tail and quantile
  *   chi2SF(x,df)                    — chi-squared upper tail
  *   ciSpec(alpha,tails)             — interval level that matches the chosen test
+ *   ratioSums, deltaRatio, ratioDeltaTest — ratio of totals with delta-method SE
+ *   relLiftCI(mA,seA,mB,seB,z)      — Fieller interval for the relative lift B/A − 1
  *   normPDF(x, mu, sigma)           — normal PDF
  *   mean(arr)                       — sample mean
  *   variance(arr)                   — sample variance (n-1)
@@ -170,10 +172,67 @@ function welchT(A, B, tails = 2) {
 }
 
 // Export for Node.js test runner (no effect in browser)
+
+// ── Ratio of totals (delta method) and relative lift ──────────────────────
+// A ratio metric such as revenue/orders or clicks/views is Σx / Σy over users.
+// Sufficient statistics per group: n users, Σx, Σy, Σx², Σy², Σxy.
+function ratioSums(pairs){
+  const s={n:0,sx:0,sy:0,sxx:0,syy:0,sxy:0};
+  for(const [x,y] of pairs){ s.n++; s.sx+=x; s.sy+=y; s.sxx+=x*x; s.syy+=y*y; s.sxy+=x*y; }
+  return s;
+}
+// Ratio R = Σx/Σy and its delta-method variance:
+// Var(R) ≈ (σx²/ȳ² − 2·x̄·σxy/ȳ³ + x̄²·σy²/ȳ⁴) / n   (sample variances and covariance, n−1)
+function deltaRatio(s){
+  const n=s.n, mx=s.sx/n, my=s.sy/n;
+  const vx=(s.sxx-n*mx*mx)/(n-1), vy=(s.syy-n*my*my)/(n-1), cxy=(s.sxy-n*mx*my)/(n-1);
+  const R=mx/my;
+  const v=(vx/(my*my) - 2*mx*cxy/Math.pow(my,3) + mx*mx*vy/Math.pow(my,4))/n;
+  return { n, R, var:Math.max(v,0), se:Math.sqrt(Math.max(v,0)), meanX:mx, meanY:my, sdX:Math.sqrt(vx), sdY:Math.sqrt(vy), cov:cxy };
+}
+// Interval for the relative lift B/A − 1 (Fieller's method). It is the set of ρ with
+// |mB − ρ·mA| / √(seB² + ρ²·seA²) ≤ z, so it excludes 0 exactly when the test on mB − mA
+// (with SE √(seA² + seB²)) is significant — verdict and interval never disagree.
+// Falls back to the delta-method interval when mA itself is not clearly away from zero.
+function relLiftCI(mA, seA, mB, seB, zq){
+  const rel=mB/mA-1, seDelta=Math.sqrt(seB*seB/(mA*mA) + mB*mB*seA*seA/Math.pow(mA,4));
+  const a=mA*mA-zq*zq*seA*seA, c=mB*mB-zq*zq*seB*seB, disc=mA*mA*mB*mB-a*c;
+  if(a>0 && disc>=0){
+    const r=Math.sqrt(disc), lo=(mA*mB-r)/a-1, hi=(mA*mB+r)/a-1;
+    return { rel, se:seDelta, lo:Math.min(lo,hi), hi:Math.max(lo,hi), method:'fieller' };
+  }
+  return { rel, se:seDelta, lo:rel-zq*seDelta, hi:rel+zq*seDelta, method:'delta' };
+}
+// Two-group test on the ratio of totals; z-test on the difference of ratios.
+function ratioDeltaTest(sA, sB, tails=2){
+  const A=deltaRatio(sA), B=deltaRatio(sB);
+  const diff=B.R-A.R, se=Math.sqrt(A.var+B.var), z=diff/se;
+  const p= tails===2 ? 2*normSF(Math.abs(z)) : normSF(z);
+  return { A, B, diff, se, z, p, liftPct:(B.R-A.R)/A.R*100 };
+}
+
+// ── CUPED: variance reduction with the same metric measured before the test ──
+// y = metric during the test, x = the same metric before it (one pair per unit, same order).
+// θ = cov(y, x) / var(x) over all units of all groups together; adjusted y' = y − θ·(x − x̄).
+// The adjustment has mean zero overall, so the difference between groups keeps its meaning
+// while the noise explained by past behaviour is removed.
+function cupedAdjust(groups){
+  let n=0, sx=0, sy=0;
+  for(const g of groups){ for(let i=0;i<g.y.length;i++){ n++; sx+=g.x[i]; sy+=g.y[i]; } }
+  const mx=sx/n, my=sy/n; let cxy=0, vx=0, vy=0;
+  for(const g of groups){ for(let i=0;i<g.y.length;i++){ const dx=g.x[i]-mx, dy=g.y[i]-my; cxy+=dx*dy; vx+=dx*dx; vy+=dy*dy; } }
+  const theta = vx>0 ? cxy/vx : 0, rho = (vx>0&&vy>0) ? cxy/Math.sqrt(vx*vy) : 0;
+  const adj = groups.map(g => g.y.map((v,i) => v - theta*(g.x[i]-mx)));
+  const se2 = arrs => arrs.reduce((s,a)=>s+variance(a)/a.length,0);
+  const varReduction = 1 - se2(adj)/se2(groups.map(g=>g.y));
+  return { theta, rho, xMean:mx, adj, varReduction };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     normInvCDF, normCDF, normSF, normPDF, mean, variance,
     lgamma, gammaQ, betaI, tSF, tInv, chi2SF, ciSpec,
-    twoPropZTest, chiSquaredConversion, holmBonferroni, welchT
+    ratioSums, deltaRatio, relLiftCI, ratioDeltaTest,
+    twoPropZTest, chiSquaredConversion, holmBonferroni, welchT, cupedAdjust
   };
 }

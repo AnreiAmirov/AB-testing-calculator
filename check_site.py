@@ -19,7 +19,7 @@ import re, sys, json, pathlib, subprocess
 from html.parser import HTMLParser
 
 BASE = pathlib.Path(__file__).parent
-PAGES = ['index.html', 'python.html', 'algorithms.html', 'sql.html', 'causal.html', 'ab-testing.html']
+PAGES = ['index.html', 'ab-theory.html', 'ab-cases.html', 'python.html', 'algorithms.html', 'sql.html', 'causal.html', 'ab-testing.html']
 problems = []
 notes = []
 
@@ -101,13 +101,14 @@ def check_i18n(page, html, en, ru):
 
     # текст без data-i18n — страница не переведётся
     body = html[html.find('<body'):]
-    body = re.sub(r'<pre>.*?</pre>', '', body, flags=re.S)          # код не переводим
+    body = re.sub(r'<pre\b[^>]*>.*?</pre>', '', body, flags=re.S)  # код не переводим (в т.ч. <pre class=...>)
+    body = re.sub(r'<code\b[^>]*>.*?</code>', '', body, flags=re.S)
     body = strip_no_translate(body)                                 # явно помеченный код
     body = re.sub(r'<script.*?</script>', '', body, flags=re.S)
     body = re.sub(r'<svg.*?</svg>', '', body, flags=re.S)
     PROPER = {'Difference-in-Differences', 'Regression Discontinuity',
               'Synthetic Control', 'Instrumental Variables', 'Propensity Score Matching',
-              't (aggregated)', "Welch's t-test", 'Mann–Whitney U', 'Delta method',
+              't (aggregated)', 'delta · t', "Welch's t-test", 'Mann–Whitney U', 'Delta method',
               'Control vs B', 'Control vs C', 'Control vs D', '1 (smallest)'}
     untranslated = []
     for m in re.finditer(r'<(p|h1|h2|h3|li|td|th|span|div)\b([^>]*)>([^<>]{12,})<', body):
@@ -224,7 +225,8 @@ with sync_playwright() as p:
                 # scroll-spy: кликаем пункт и проверяем, что подсветился он же
                 # На калькуляторе оглавление живёт во вкладке Learn — откроем её
                 pg.evaluate("""()=>{const t=document.querySelector('[data-i18n=\"tab_reference\"]');
-                  if(t && !document.getElementById('tab-reference').classList.contains('active')) t.click();}""")
+                  const tab=document.getElementById('tab-reference');
+                  if(t && tab && !tab.classList.contains('active')) t.click();}""")
                 pg.wait_for_timeout(500)
                 spy = pg.evaluate("""()=>{
                   const items=[...document.querySelectorAll('.toc-link')].filter(a=>a.offsetParent!==null);
@@ -286,8 +288,48 @@ def check_browser(pages):
             ok(f"{page}: scroll-spy подсвечивает верный пункт")
 
 
+def check_files(page, html):
+    """Files offered for download (cases/*.xlsx) must exist next to the page."""
+    for target in re.findall(r'href="(cases/[^"]+)"', html):
+        if not (BASE / target).exists():
+            fail(page, "нет файла для скачивания", target)
+
+
+def check_stamps():
+    """Each script/style link carries ?v=<first 8 hex of md5>; a stale stamp means browsers keep an old file."""
+    import hashlib
+    bad = []
+    for page in PAGES:
+        f = BASE / page
+        if not f.exists():
+            continue
+        for name, v in re.findall(r'(?:src|href)="([\w.-]+\.(?:js|css))\?v=([0-9a-f]+)"', f.read_text(encoding='utf-8')):
+            asset = BASE / name
+            if asset.exists() and hashlib.md5(asset.read_bytes()).hexdigest()[:8] != v:
+                bad.append(f"{page}: {name}?v={v}")
+    if bad:
+        fail('assets', 'метка версии не совпадает с файлом', bad[0])
+    else:
+        ok('assets: метки версий совпадают с содержимым файлов')
+
+
+def check_stats_tests():
+    """Runs stats.test.js (comparison with SciPy reference values)."""
+    t = BASE / 'stats.test.js'
+    if not t.exists():
+        return
+    out = subprocess.run(['node', str(t)], capture_output=True, text=True, cwd=str(BASE), timeout=120)
+    last = (out.stdout.strip().splitlines() or [''])[-1]
+    if out.returncode != 0:
+        fail('stats.test.js', 'расчёты расходятся с эталоном', last)
+    else:
+        ok(f'stats.test.js: {last}')
+
+
 def main():
     en, ru = load_dict()
+    check_stamps()
+    check_stats_tests()
     only_en, only_ru = sorted(en - ru), sorted(ru - en)
     if only_en or only_ru:
         fail('i18n.js', 'нарушен паритет EN/RU', f"только EN: {only_en[:5]} | только RU: {only_ru[:5]}")
@@ -307,6 +349,7 @@ def main():
         check_icons(page, html)
         check_balance(page, html)
         check_links(page, html)
+        check_files(page, html)
 
     if existing:
         check_browser(existing)
