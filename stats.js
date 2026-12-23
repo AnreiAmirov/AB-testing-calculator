@@ -228,11 +228,121 @@ function cupedAdjust(groups){
   return { theta, rho, xMean:mx, adj, varReduction };
 }
 
+// ── Input parsing: numbers typed, pasted or read from a file ──────────────
+// A comma can be a decimal mark (1,5), a list separator (1,5,7) or a thousands mark (1,500).
+// These functions decide from the whole input and report "ambiguous" instead of guessing silently.
+const NUM_RE=/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i;
+const THOU_RE=/^[+-]?[1-9]\d{0,2}(,\d{3})+$/;            // 1,234 or 1,234,567
+const THOU_DOT_RE=/^[+-]?[1-9]\d{0,2}(,\d{3})+\.\d+$/;   // 1,234.50
+function numClean(t){
+  return String(t).replace(/^\uFEFF/,'').replace(/\u2212/g,'-')
+    .replace(/^([ \t]*[+-]?\d{1,3})((?:[\u00a0\u202f\u2009]\d{3})+)(?=[ \t]*$|[.,;\t])/gm,(m,a,b)=>a+b.replace(/[\u00a0\u202f\u2009]/g,''));
+}
+function toNum(tok,decimalComma){
+  const x=decimalComma ? tok.replace(',','.') : tok;
+  return NUM_RE.test(x) ? Number(x) : NaN;
+}
+// A list of values → { vals, comma:'decimal'|'list'|null } or { err:'bad'|'ambiguous', sample }.
+function parseNumberList(text){
+  const t=numClean(text), lines=t.split(/\n+/).map(l=>l.trim()).filter(Boolean);
+  // "1 200" on its own line: a thousands space or two values?
+  if(lines.length>1){
+    const sp=lines.find(l=>/^[+-]?[1-9]\d{0,2}( \d{3})+([.,]\d+)?$/.test(l));
+    if(sp && lines.every(l=>/^[+-]?(\d{1,3}( \d{3})+|\d+)([.,]\d+)?$/.test(l))) return { err:'ambiguous', sample:sp };
+  }
+  const chunks=t.split(/[\s;]+/).map(c=>c.replace(/^,+|,+$/g,'')).filter(Boolean);
+  const inner=chunks.filter(c=>c.includes(','));
+  let comma=null, toks=chunks;
+  if(inner.length){
+    const td=inner.find(c=>THOU_DOT_RE.test(c));
+    if(td) return { err:'ambiguous', sample:td };
+    const multi=inner.some(c=>c.indexOf(',')!==c.lastIndexOf(','));
+    if(chunks.length===1){
+      if(!multi) return { err:'ambiguous', sample:inner[0] };
+      comma='list';
+    } else if(multi){
+      if(inner.every(c=>THOU_RE.test(c))) return { err:'ambiguous', sample:inner[0] };
+      comma='list';
+    } else if(chunks.some(c=>c.includes('.'))) comma='list';
+    else if(inner.every(c=>THOU_RE.test(c))) return { err:'ambiguous', sample:inner[0] };
+    else comma='decimal';
+    if(comma==='list') toks=chunks.flatMap(c=>c.split(',')).filter(Boolean);
+  }
+  const vals=[];
+  for(const k of toks){ const v=toNum(k,comma==='decimal'); if(!isFinite(v)) return { err:'bad', sample:k }; vals.push(v); }
+  return { vals, comma };
+}
+// One pair per line (numerator, denominator) → { pairs, comma } or { err, sample }.
+function parseNumberPairs(text){
+  const lines=numClean(text).split(/\n+/).map(l=>l.trim()).filter(Boolean);
+  let rows=lines.map(l=>l.split(/[\s;]+/).map(c=>c.replace(/^,+|,+$/g,'')).filter(Boolean)), comma=null;
+  if(rows.length && rows.every(r=>r.length===1)) rows=rows.map(r=>r[0].split(','));      // "2450,3"
+  else {
+    const wc=rows.flat().filter(c=>c.includes(','));
+    if(wc.length){
+      if(rows.flat().some(c=>c.includes('.')) || wc.every(c=>THOU_RE.test(c))) return { err:'ambiguous', sample:wc[0] };
+      comma='decimal';
+    }
+  }
+  const pairs=[];
+  for(let i=0;i<rows.length;i++){
+    if(rows[i].length!==2) return { err:'shape', sample:lines[i] };
+    const x=toNum(rows[i][0],comma==='decimal'), y=toNum(rows[i][1],comma==='decimal');
+    if(!isFinite(x)||!isFinite(y)||y<0) return { err:'bad', sample:lines[i] };
+    pairs.push([x,y]);
+  }
+  return { pairs, comma };
+}
+// Reader for one column of a file: looks at the whole column once, then converts cell by cell.
+// hint 'decimal' — a comma is known to be a decimal mark (a CSV separated by semicolons).
+// Returns { read(cell) → number or NaN } or { err:'ambiguous', sample }.
+function columnReader(cells,hint){
+  const norm=c=>String(c).replace(/\u2212/g,'-').replace(/[\s\u00a0\u202f\u2009]/g,'');
+  const st=cells.filter(c=>typeof c==='string'&&c.trim()!=='').map(norm), wc=st.filter(c=>c.includes(','));
+  let drop='', dec='';                                      // characters to remove / to read as the decimal mark
+  if(wc.length){
+    const both=wc.filter(c=>c.includes('.'));
+    if(both.length){
+      const dotLast=both.every(c=>c.lastIndexOf('.')>c.lastIndexOf(',')), commaLast=both.every(c=>c.lastIndexOf(',')>c.lastIndexOf('.'));
+      if(dotLast) drop=','; else if(commaLast){ drop='.'; dec=','; } else return { err:'ambiguous', sample:both[0] };
+    } else if(wc.some(c=>c.indexOf(',')!==c.lastIndexOf(','))) drop=',';
+    else if(wc.every(c=>THOU_RE.test(c)) && hint!=='decimal') return { err:'ambiguous', sample:wc[0] };
+    else dec=',';
+  }
+  return { read:c=>{
+    if(typeof c==='number') return c;
+    if(c==null||typeof c==='boolean') return NaN;
+    let x=norm(c); if(drop) x=x.split(drop).join(''); if(dec) x=x.replace(dec,'.');
+    return NUM_RE.test(x)?Number(x):NaN;
+  } };
+}
+// CSV text → { rows, hint }. Guesses the separator from the header and understands quoted cells.
+function parseCSV(text){
+  text=text.replace(/^\uFEFF/,'');
+  const first=text.split(/\r?\n/)[0], cnt=c=>first.split(c).length-1;
+  const sep=cnt(';')>cnt(',')?';':cnt('\t')>cnt(',')?'\t':',';
+  const rows=[]; let row=[], cell='', q=false;
+  const endRow=()=>{ row.push(cell); cell=''; if(row.some(c=>c.trim()!=='')) rows.push(row); row=[]; };
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(q){ if(ch==='"'){ if(text[i+1]==='"'){ cell+='"'; i++; } else q=false; } else cell+=ch; }
+    else if(ch==='"'&&cell.trim()==='') { q=true; cell=''; }
+    else if(ch===sep){ row.push(cell); cell=''; }
+    else if(ch==='\n') endRow();
+    else if(ch!=='\r') cell+=ch;
+  }
+  if(cell!==''||row.length) endRow();
+  // "A,1,5" under a two-column header: the comma is both the separator and the decimal mark
+  const w=rows.length?rows[0].length:0, extra=rows.slice(1).find(r=>r.slice(w).some(c=>c.trim()!==''));
+  return { rows, hint:sep===';'?'decimal':null, extra:extra?extra.join(sep):null };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     normInvCDF, normCDF, normSF, normPDF, mean, variance,
     lgamma, gammaQ, betaI, tSF, tInv, chi2SF, ciSpec,
     ratioSums, deltaRatio, relLiftCI, ratioDeltaTest,
-    twoPropZTest, chiSquaredConversion, holmBonferroni, welchT, cupedAdjust
+    twoPropZTest, chiSquaredConversion, holmBonferroni, welchT, cupedAdjust,
+    parseNumberList, parseNumberPairs, columnReader, parseCSV
   };
 }

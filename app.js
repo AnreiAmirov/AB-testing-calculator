@@ -52,6 +52,8 @@ function applyLang(lang) {
         typeof calcSampleSize === 'function') {
       calcSampleSize();
     }
+    const planErr = document.getElementById('plan-error');
+    if (planErr && !planErr.classList.contains('hidden')) calcSampleSize();
     const revRes = document.getElementById('rev-result');
     if (revRes && !revRes.classList.contains('hidden') && revRes.innerHTML.trim() &&
         typeof reverseMDE === 'function') {
@@ -89,7 +91,7 @@ function toggleLang() {
       // Ensure button shows RU (switch to Russian) and lang is EN
       window.addEventListener('DOMContentLoaded', () => {
         const lbl = document.getElementById('lang-label');
-        if (lbl) lbl.textContent = 'RU';
+        if (lbl) lbl.textContent = currentLang === 'ru' ? 'EN' : 'RU';   // a ?lang=ru link may already have switched the page
       });
     }
   } catch(e) {}
@@ -205,6 +207,7 @@ function decodeState() {
       if (btab) btab.classList.add('active');
       if (tab === 'reference') setTimeout(drawCharts, 30);
     }
+    if (tab === 'analyse') restoreShared();
     if (tab === 'plan') {
       const pm = p.get('pm') || 'conversion';
       planMetric = pm;
@@ -224,13 +227,73 @@ function decodeState() {
   } catch(e) { console.warn('decodeState:', e); }
 }
 
+// ── Share link for the Analyse tab ──
+// Group totals go after "#": browsers do not send that part to the server. Per-user values are never included.
+const lastShare = { conversion: null, continuous: null, ratio: null };   // set by a successful analysis, cleared when inputs change
+let sharedCuped = null, openingShared = false;
+const shareStats = (A, B) => [A, B].map(g => [g.mean, g.sd, g.n].join('_')).join('~');
 function copyShareLink() {
   encodeState();
+  let msg = Lt('share_copied');
+  const tab = document.getElementById('tab-analyse');
+  if (tab && tab.classList.contains('active')) {
+    const st = tab.classList.contains('dy-daily') ? null : lastShare[analyseMetric];
+    if (st) {
+      const q = new URLSearchParams();
+      Object.entries(st).forEach(([k, v]) => { if (v !== '') q.set(k, v); });
+      window.history.replaceState({}, '', window.location.pathname + window.location.search + '#' + q);
+      msg = Lt('vd_share_data');
+    } else msg = Lt(tab.classList.contains('dy-daily') ? 'vd_share_daily' : 'vd_share_empty');
+  }
   const url = window.location.href;
-  const msg = T[currentLang]?.share_copied || 'Link copied!';
   if (navigator.clipboard) {
     navigator.clipboard.writeText(url).then(() => showShareToast(msg)).catch(() => { fallbackCopy(url, msg); });
   } else { fallbackCopy(url, msg); }
+}
+// Opens a result from a link. Values only go into number fields and through the same validation as typed input.
+function restoreShared() {
+  const q = new URLSearchParams(window.location.hash.slice(1)), m = q.get('m'), d = q.get('d');
+  const metric = { conv: 'conversion', cont: 'continuous', ratio: 'ratio', ratiou: 'ratio' }[m];
+  if (!metric || !d) return;
+  const btn = [...document.querySelectorAll('#tab-analyse .plan-metric-btn')].find(b => (b.getAttribute('onclick') || '').includes(`'${metric}'`));
+  if (!btn) return;
+  if (window.__dySetView) window.__dySetView('classic', true);
+  selectAnalyseMetric(metric, btn);
+  const pre = { conversion: 'a', continuous: 'ac', ratio: 'ar' }[metric];
+  const setR = (n, v) => { const el = [...document.querySelectorAll(`input[name="${pre}-${n}"]`)].find(e => +e.value === +v); if (el) el.checked = true; };
+  if (q.get('a')) setR('alpha', q.get('a')); if (q.get('t')) setR('tails', q.get('t'));
+  const setV = (el, v) => { if (el && v != null && v !== '' && isFinite(v)) el.value = Number(v); };
+  if (metric === 'conversion') {
+    const g = d.split('_').slice(0, 10).map(x => x.split('-'));
+    while (document.querySelectorAll('#conv-variants .variant-row').length < g.length) addConvVariant();
+    document.querySelectorAll('#conv-variants .variant-row').forEach((r, i) => { if (g[i]) { setV(r.querySelector('.cv-users'), g[i][0]); setV(r.querySelector('.cv-conv'), g[i][1]); } });
+    setV(document.getElementById('a-prereg-mde'), q.get('pm')); setV(document.getElementById('a-monthly-visitors'), q.get('mv')); setV(document.getElementById('a-avg-order'), q.get('ao'));
+    if (q.get('sr')) { setSrmMode('custom'); q.get('sr').split('-').forEach((w, i) => { if (isFinite(w)) syncSrmRow(i, Number(w)); }); updateSrmSum(); }
+  } else {
+    const g = d.split('~').map(x => x.split('_'));
+    if (m === 'ratio') {
+      setRatioMode('delta'); setRatioInput('sums');
+      document.querySelectorAll('#ratio-delta .rd-group').forEach((el, i) => ['n', 'sx', 'sy', 'sxx', 'syy', 'sxy'].forEach((k, j) => setV(el.querySelector('.rd-' + k), g[i]?.[j])));
+    } else {
+      if (m === 'ratiou') setRatioMode('peruser');
+      const wrap = m === 'cont' ? 'cont' : 'ratio';
+      document.querySelectorAll(`#${wrap}-variants .cont-variant-block`).forEach((el, i) => {
+        ['.cv-mean', '.cv-sd', '.cv-n'].forEach((c, j) => setV(el.querySelector(c), g[i]?.[j]));
+        const sum = document.getElementById(`${wrap}-summary-${vLetter(i)}`); if (sum) sum.style.display = 'grid';
+      });
+      const cu = (q.get('cu') || '').split('_').map(Number);
+      if (m === 'cont' && cu.length === 5 && cu.slice(0, 3).every(isFinite) && isFinite(cu[4])) sharedCuped = cu;
+    }
+  }
+  setTimeout(() => {
+    openingShared = true;
+    try { ({ conversion: analyseConversion, continuous: analyseContinuous, ratio: analyseRatio })[metric](); } finally { openingShared = false; }
+  }, 60);
+}
+// Any edit makes the stored result stale: a link must never carry numbers other than those on the screen.
+function forgetShared(e) {
+  if (e && e.target.closest && !e.target.closest('#tab-analyse')) return;
+  lastShare.conversion = lastShare.continuous = lastShare.ratio = null; sharedCuped = null;
 }
 function fallbackCopy(url, msg) {
   try {
@@ -257,6 +320,7 @@ document.addEventListener('DOMContentLoaded', () => {
     el.addEventListener('change', encodeState);
     el.addEventListener('input', encodeState);
   });
+  ['input', 'change'].forEach(ev => document.addEventListener(ev, forgetShared, true));
   decodeState();
   renderRecentResults();
 });
@@ -366,6 +430,7 @@ function selectPlanMetric(type, btn) {
 let srmMode = 'equal';
 
 function setSrmMode(mode) {
+  forgetShared();
   srmMode = mode;
   document.getElementById('srm-mode-equal').classList.toggle('selected', mode === 'equal');
   document.getElementById('srm-mode-custom').classList.toggle('selected', mode === 'custom');
@@ -487,7 +552,7 @@ function reverseMDE() {
       if (needed(mid) > nAvail) lo = mid; else hi = mid;
     }
     relPct = hi * 100;
-    absTxt = (p1 * hi * 100).toFixed(2) + ' pp';
+    absTxt = (p1 * hi * 100).toFixed(2) + ' ' + Lt('vd_pp');
   } else {
     const muEl = document.getElementById('p-cont-mean');
     const sdEl = document.getElementById('p-cont-sd');
@@ -495,7 +560,7 @@ function reverseMDE() {
     const mu = muEl ? parseFloat(muEl.value) : NaN;
     let sd = sdEl ? parseFloat(sdEl.value) : NaN;
     const cuped = ((cupedEl && parseFloat(cupedEl.value)) || 0) / 100;
-    if (!mu || !sd || sd <= 0) { show('rev-err', t.rev_err_base || 'Fill in the mean and SD above first.'); return; }
+    if (!mu || !sd || sd <= 0 || !(cuped >= 0 && cuped < 1)) { show('rev-err', t.rev_err_base || 'Fill in the mean and SD above first.'); return; }
     sd *= Math.sqrt(1 - cuped);
     const delta = (zA + zB) * sd * Math.sqrt(2 / nAvail);  // closed-form inverse of n = 2((zA+zB)sd/delta)^2
     relPct = delta / Math.abs(mu) * 100;
@@ -510,7 +575,37 @@ function reverseMDE() {
     '<div class="rev-note">' + (t.rev_note || '') + '</div>' + note);
 }
 
+// Planner errors live in their own box: the result box holds elements that the next calculation needs.
+function planError(msg) {
+  let box = document.getElementById('plan-error');
+  const res = document.getElementById('plan-result');
+  if (!box) { box = document.createElement('div'); box.id = 'plan-error'; res.parentNode.insertBefore(box, res); }
+  if (!msg) { box.innerHTML = ''; box.classList.add('hidden'); return; }
+  showInlineError('plan-error', msg);
+  ['plan-result', 'plan-explain', 'plan-empty'].forEach(id => document.getElementById(id)?.classList.add('hidden'));
+}
+// Returns a message when the planner inputs cannot give a sample size, otherwise null.
+function planInputError() {
+  const v = id => parseFloat(document.getElementById(id).value);
+  if (planMetric === 'conversion') {
+    const b = v('p-conv-base'), m = v('p-conv-mde');
+    if (!(b > 0 && b < 100)) return Lt('vd_p_base');
+    if (!isFinite(m) || m === 0) return Lt('vd_p_mde');
+    const b2 = b * (1 + m / 100);
+    if (!(b2 > 0 && b2 < 100)) return Lt('vd_p_range', { b, m: (m > 0 ? '+' : '') + m, r: +b2.toFixed(2) });
+    return null;
+  }
+  const mu = v('p-cont-mean'), sd = v('p-cont-sd'), m = v('p-cont-mde'), c = document.getElementById('p-cont-cuped').value.trim();
+  if (!isFinite(mu) || mu === 0) return Lt('vd_p_mean');
+  if (!(sd > 0)) return Lt('vd_p_sd');
+  if (!isFinite(m) || m === 0) return Lt('vd_p_mde');
+  if (c !== '' && !(+c >= 0 && +c < 100)) return Lt('vd_p_cuped');
+  return null;
+}
+
 function calcSampleSize() {
+  const inputErr = planInputError();
+  if (inputErr) { planError(inputErr); return; }
   const alpha = parseFloat(document.querySelector('input[name="p-alpha"]:checked').value);
   const power = parseFloat(document.querySelector('input[name="p-power"]:checked').value);
   const tails = parseInt(document.querySelector('input[name="p-tails"]:checked').value);
@@ -527,8 +622,8 @@ function calcSampleSize() {
   let weights;
   if (allocMode === 'custom') {
     const sum = updateAllocSum();
-    if (Math.abs(sum - 100) >= 0.5) {
-      showInlineError('plan-result', T[currentLang].plan_alloc_warn || 'Shares must add up to 100%.');
+    if (Math.abs(sum - 100) >= 0.5 || getAllocWeights().some(w => !(w > 0))) {
+      planError(T[currentLang].plan_alloc_warn || 'Shares must add up to 100%.');
       return;
     }
     weights = getAllocWeights().map(w => w / 100);
@@ -537,6 +632,7 @@ function calcSampleSize() {
   }
   const isCustom = allocMode === 'custom';
 
+  planError(null);
   let n, mdeAbs, testName, baseRate, mdeRel;
   const L2 = T[currentLang] || {};   // i18n for test names / units in this function
   let armSizes = null;        // per-arm user counts (custom split)
@@ -547,7 +643,7 @@ function calcSampleSize() {
     const p1 = parseFloat(document.getElementById('p-conv-base').value)/100;
     mdeRel = parseFloat(document.getElementById('p-conv-mde').value)/100;
     const p2 = p1*(1+mdeRel);
-    mdeAbs = ((p2-p1)*100).toFixed(2)+' pp';
+    mdeAbs = ((p2-p1)*100).toFixed(2)+' '+Lt('vd_pp');
     const pbar = (p1+p2)/2;
     n = Math.ceil((zAlpha*Math.sqrt(2*pbar*(1-pbar))+zBeta*Math.sqrt(p1*(1-p1)+p2*(1-p2)))**2/(p2-p1)**2);
     testName = L2.test_z || 'Z-test';
@@ -572,7 +668,7 @@ function calcSampleSize() {
     const mu = parseFloat(document.getElementById('p-cont-mean').value);
     let sd = parseFloat(document.getElementById('p-cont-sd').value);
     mdeRel = parseFloat(document.getElementById('p-cont-mde').value)/100;
-    const cupedPct = parseFloat(document.getElementById('p-cont-cuped').value)/100;
+    const cupedPct = (parseFloat(document.getElementById('p-cont-cuped').value) || 0)/100;
     sd *= Math.sqrt(1-cupedPct);
     const delta = mu*mdeRel;
     mdeAbs = delta.toFixed(2)+' '+(L2.rev_units || 'units');
@@ -753,6 +849,7 @@ function relabelConvVariants() {
 }
 
 function removeConvVariant(btn) {
+  forgetShared();
   const row = btn.closest('.variant-row');
   if (row) row.remove();
   relabelConvVariants();
@@ -760,6 +857,7 @@ function removeConvVariant(btn) {
 }
 
 function addConvVariant() {
+  forgetShared();
   const div = document.createElement('div');
   div.className = 'variant-row';
   div.innerHTML = `<div class="variant-tag"></div>
@@ -771,6 +869,40 @@ function addConvVariant() {
   document.getElementById('conv-variants').appendChild(div);
   relabelConvVariants();
   if (srmMode === 'custom') renderSrmRows();
+}
+
+// ── Small text helpers ──
+const Lt = (key, vars) => {
+  let x = T[currentLang][key] ?? T.en[key] ?? key;
+  if (vars) for (const k in vars) x = x.split('{' + k + '}').join(vars[k]);
+  return x;
+};
+const escHtml = v => String(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const vLetter = i => String.fromCharCode(65 + i);
+const fmtCV = (sd, m) => m ? (sd / Math.abs(m)).toFixed(2) : '—';
+const signed = (v, f) => (v > 0 ? '+' : v < 0 ? '−' : '') + f(Math.abs(v));
+// Message for a parser error; samples come from user input, so they are escaped.
+function parseErrText(r, letter) {
+  return Lt(r.err === 'ambiguous' ? 'vd_e_ambiguous' : r.err === 'shape' ? 'vd_e_shape' : 'vd_e_bad', { v: letter, s: escHtml(String(r.sample).slice(0, 40)) });
+}
+// How commas were read. Shown next to the result so that a wrong reading cannot pass unnoticed.
+function commaNote(A, B) {
+  const c = [A, B].find(g => g.comma);
+  if (!c) return '';
+  return `<div class="notice info vd-comma" style="margin-top:12px">${Lt(c.comma === 'decimal' ? 'vd_comma_dec' : 'vd_comma_list', { a: A.n.toLocaleString(), b: B.n.toLocaleString() })}</div>`;
+}
+// "Relative lift" tile. When control is zero or negative a percentage has no meaning, so show the plain difference.
+function liftTile(base, diff, liftHtml, ciHtml, fmtAbs, half, lvl) {
+  if (base > 0) return `<div class="ar-stat"><strong>${liftHtml}</strong>${T[currentLang].js_rel_lift}<span class="ar-stat-ci">${ciHtml}</span></div>`;
+  return `<div class="ar-stat"><strong>${signed(diff, fmtAbs)}</strong>${Lt('vd_abs_diff')}<span class="ar-stat-ci">${Lt('js_rel_ci', { L: lvl, lo: signed(diff - half, fmtAbs), hi: signed(diff + half, fmtAbs) })}</span></div>`;
+}
+const liftNaNote = base => base > 0 ? '' : `<div class="notice info" style="margin-top:12px">${Lt('vd_rel_na')}</div>`;
+// Closing advice under a result: ship checks, "significantly worse", or "not significant yet".
+function closingNote(better, worse) {
+  const L = T[currentLang];
+  if (better) return `<div class="notice success" style="margin-top:12px"><strong>${L.js_before_ship}</strong><ul style="margin-top:6px;padding-left:16px"><li>${L.js_guardrails}</li><li>${L.js_segments}</li></ul></div>`;
+  if (worse) return `<div class="notice warn" style="margin-top:12px">${L.vd_worse}</div>`;
+  return `<div class="notice info" style="margin-top:12px"><strong>${L.js_not_sig}</strong> ${L.js_keep_running}</div>`;
 }
 
 // ── Inline validation message helper (replaces alert pop-ups) ──
@@ -795,6 +927,7 @@ const RECENT_MAX = 5;
 
 function saveRecentResult(entry) {
   // entry: { type, verdict, status: 'win'|'lose'|'neutral', meta }
+  if (openingShared) return;
   let list = [];
   try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch(e) { list = []; }
   list.unshift({ ...entry, ts: Date.now() });
@@ -857,13 +990,20 @@ function analyseConversion() {
   const preregMDE = parseFloat(document.getElementById('a-prereg-mde').value)||null;
   const rows = document.querySelectorAll('#conv-variants .variant-row');
   const variants = [];
-  for (const row of rows) {
+  lastShare.conversion = null;
+  for (const [i, row] of [...rows].entries()) {
     const n = parseFloat(row.querySelector('.cv-users').value);
     const c = parseFloat(row.querySelector('.cv-conv').value);
-    if (isNaN(n)||isNaN(c)||n<=0){showInlineError('conv-result', T[currentLang].js_err_fill_variant);return;}
+    const v = vLetter(i);
+    if (isNaN(n)||isNaN(c)){showInlineError('conv-result', T[currentLang].js_err_fill_variant);return;}
+    if (!Number.isInteger(n)||!Number.isInteger(c)||n<1||c<0){showInlineError('conv-result', Lt('vd_e_count', { v }));return;}
+    if (c>n){showInlineError('conv-result', Lt('vd_e_more', { v, c: c.toLocaleString(), n: n.toLocaleString() }));return;}
     variants.push({n,c,p:c/n});
   }
   if (variants.length<2){showInlineError('conv-result', T[currentLang].js_err_need_two);return;}
+  // Everyone or no one converted in every group: there is no variation, so no test can be computed.
+  if (variants.every(v => v.c === 0)) { showInlineError('conv-result', Lt('vd_e_all0')); return; }
+  if (variants.every(v => v.c === v.n)) { showInlineError('conv-result', Lt('vd_e_all1')); return; }
   const A = variants[0];
 
   // ── SRM (Sample Ratio Mismatch) health check ──
@@ -920,6 +1060,9 @@ function analyseConversion() {
     return `<div class="srm-banner srm-ok">✓ ${msg}</div>`;
   })();
 
+  const gv = id => document.getElementById(id)?.value || '';
+  lastShare.conversion = { m: 'conv', d: variants.map(v => v.n + '-' + v.c).join('_'), a: alpha, t: tails, pm: gv('a-prereg-mde'), mv: gv('a-monthly-visitors'), ao: gv('a-avg-order'),
+    sr: srmMode === 'custom' ? getSrmWeights().join('-') : '' };
   let html = `<div class="ar-header">${T[currentLang].js_results_conv}</div><div class="ar-body">${srmBanner}`;
 
   if (variants.length===2) {
@@ -928,13 +1071,15 @@ function analyseConversion() {
     const z = (B.p-A.p)/se;
     const pVal = tails===2?2*normSF(Math.abs(z)):normSF(z);
     const sig = pVal<alpha;
-    const liftPct = (B.p-A.p)/A.p*100;
+    const liftPct = A.p > 0 ? (B.p-A.p)/A.p*100 : NaN;
+    const diffPP = (B.p-A.p)*100, fmtPP = v => v.toFixed(2)+' '+Lt('vd_pp');
+    const liftTxt = d => A.p > 0 ? (liftPct>0?'+':'')+liftPct.toFixed(d)+'%' : signed(diffPP, fmtPP);
     // Interval matched to the test: two-sided α → (1−α), one-sided α → (1−2α).
     const cs = ciSpec(alpha, tails), zc = normInvCDF(cs.q), lvl = cs.level;
     const ci95pp = zc*se*100;
     const relTxt = c => T[currentLang].js_rel_ci.replace('{L}', lvl).replace('{lo}', fmtRelPct(c.lo)).replace('{hi}', fmtRelPct(c.hi));
     const preregWarn = preregMDE&&Math.abs(liftPct)<preregMDE&&sig
-      ?`<div class="notice warn" style="margin-top:12px"><strong>Note:</strong> Significant, but the observed lift (${liftPct.toFixed(1)}%) is below your pre-registered MDE of ${preregMDE}%. Is this lift meaningful for the business?</div>`:'';
+      ?`<div class="notice warn" style="margin-top:12px">${Lt('vd_prereg', { l: liftPct.toFixed(1), m: preregMDE })}</div>`:'';
 
     // Low data warning: fewer than 100 conversions total, or fewer than 5 per variant
     const totalConversions = A.c + B.c;
@@ -945,8 +1090,8 @@ function analyseConversion() {
           ${T[currentLang].js_low_data_body.replace('{n}', totalConversions)}
         </div>` : '';
 
-    const sigBetter = sig && liftPct > 0;  // significant AND variant is better
-    const sigWorse  = sig && liftPct < 0;  // significant AND variant is worse
+    const sigBetter = sig && B.p > A.p;  // significant AND variant is better
+    const sigWorse  = sig && B.p < A.p;  // significant AND variant is worse
     const verdictClass = sigBetter ? 'sig' : sigWorse ? 'worse' : 'insig';
     const verdictText  = sigBetter ? T[currentLang].js_ship
                        : sigWorse  ? T[currentLang].js_variant_worse
@@ -956,14 +1101,14 @@ function analyseConversion() {
     // Sticky verdict bar — visible only on mobile (CSS hides it on desktop)
     html += `<div class="ar-sticky-verdict">
       <div class="ar-verdict ${verdictClass}">${verdictText}</div>
-      <div class="ar-sub">p=${pVal.toFixed(4)}</div>
+      <div class="ar-sub">${fmtPval(pVal)}</div>
     </div>`;
     html += `<div class="ar-stats">
       <div class="ar-stat"><strong>${(A.p*100).toFixed(2)}%</strong>${T[currentLang].js_control_rate}</div>
       <div class="ar-stat"><strong>${(B.p*100).toFixed(2)}%</strong>${T[currentLang].js_variant_rate}</div>
-      <div class="ar-stat"><strong>${liftPct>0?'+':''}${liftPct.toFixed(1)}%</strong>${T[currentLang].js_rel_lift}<span class="ar-stat-ci">${relTxt(relLiftCI(A.p, Math.sqrt(A.p*(1-A.p)/A.n), B.p, Math.sqrt(B.p*(1-B.p)/B.n), zc))}</span></div>
-      <div class="ar-stat"><strong>±${ci95pp.toFixed(2)} pp</strong>${T[currentLang].js_margin.replace('{L}', lvl)}</div>
-    </div>${lowDataWarn}${preregWarn}`;
+      ${liftTile(A.p, diffPP, liftTxt(1), A.p > 0 ? relTxt(relLiftCI(A.p, Math.sqrt(A.p*(1-A.p)/A.n), B.p, Math.sqrt(B.p*(1-B.p)/B.n), zc)) : '', fmtPP, ci95pp, lvl)}
+      <div class="ar-stat"><strong>±${ci95pp.toFixed(2)} ${Lt('vd_pp')}</strong>${T[currentLang].js_margin.replace('{L}', lvl)}</div>
+    </div>${liftNaNote(A.p)}${lowDataWarn}${preregWarn}`;
 
     // Chart canvases — drawn after innerHTML is set
     html += `<div class="res-chart-grid">
@@ -985,8 +1130,6 @@ function analyseConversion() {
     // For a proportion p, SD = sqrt(p*(1-p)), CV = SD/p
     const sdA = Math.sqrt(A.p*(1-A.p));
     const sdB = Math.sqrt(B.p*(1-B.p));
-    const cvA = sdA / A.p;
-    const cvB = sdB / B.p;
     const ciAlo = ((A.p - zc*Math.sqrt(A.p*(1-A.p)/A.n))*100).toFixed(2);
     const ciAhi = ((A.p + zc*Math.sqrt(A.p*(1-A.p)/A.n))*100).toFixed(2);
     const ciBlo = ((B.p - zc*Math.sqrt(B.p*(1-B.p)/B.n))*100).toFixed(2);
@@ -1004,7 +1147,7 @@ function analyseConversion() {
             <td>${A.n.toLocaleString()}</td>
             <td><strong>${(A.p*100).toFixed(2)}%</strong></td>
             <td>${(sdA*100).toFixed(2)}%</td>
-            <td>${cvA.toFixed(2)}</td>
+            <td>${fmtCV(sdA, A.p)}</td>
             <td>[${ciAlo}%, ${ciAhi}%]</td>
             <td>—</td><td>—</td>
           </tr>
@@ -1013,28 +1156,16 @@ function analyseConversion() {
             <td>${B.n.toLocaleString()}</td>
             <td><strong>${(B.p*100).toFixed(2)}%</strong></td>
             <td>${(sdB*100).toFixed(2)}%</td>
-            <td>${cvB.toFixed(2)}</td>
+            <td>${fmtCV(sdB, B.p)}</td>
             <td>[${ciBlo}%, ${ciBhi}%]</td>
-            <td style="color:${sig?RC.GR:RC.MUTED};font-weight:600">${liftPct>0?'+':''}${liftPct.toFixed(2)}%</td>
-            <td style="color:${sig?RC.GR:RC.MUTED};font-weight:600">${pDisplay}</td>
+            <td style="color:${sigBetter?RC.GR:sigWorse?RC.RED:RC.MUTED};font-weight:600">${liftTxt(2)}</td>
+            <td style="color:${sigBetter?RC.GR:sigWorse?RC.RED:RC.MUTED};font-weight:600">${pDisplay}</td>
           </tr>
         </tbody>
       </table>
     </div>`;
 
-    if (sigBetter) {
-      html += `<div class="notice success" style="margin-top:12px">
-        <strong>${T[currentLang].js_before_ship}</strong>
-        <ul style="margin-top:6px;padding-left:16px">
-          <li>${T[currentLang].js_guardrails}</li>
-          <li>${T[currentLang].js_segments}</li>
-        </ul>
-      </div>`;
-    } else {
-      html += `<div class="notice info" style="margin-top:12px">
-        <strong>${T[currentLang].js_not_sig}</strong> ${T[currentLang].js_keep_running}
-      </div>`;
-    }
+    html += closingNote(sigBetter, sigWorse);
 
     // ── Revenue projection ──────────────────────────────────────────────
     const monthlyVisitors = parseFloat(document.getElementById('a-monthly-visitors')?.value);
@@ -1047,13 +1178,9 @@ function analyseConversion() {
       // Conservative / expected / optimistic based on the interval of the lift (same level as the test)
       const liftLo   = liftAbs - zc * se;
       const liftHi   = liftAbs + zc * se;
-      const revLo    = Math.max(0, liftLo) * monthlyVisitors * avgOrder * 12;
+      const revLo    = liftLo  * monthlyVisitors * avgOrder * 12;
       const revHi    = liftHi  * monthlyVisitors * avgOrder * 12;
-      const fmt = (n) => n >= 1e6
-        ? '$' + (n/1e6).toFixed(1) + 'M'
-        : n >= 1e3
-          ? '$' + Math.round(n/1e3) + 'k'
-          : '$' + Math.round(n);
+      const fmt = (n) => { const a = Math.abs(n), t = a >= 1e6 ? '$' + (a/1e6).toFixed(1) + 'M' : a >= 1e3 ? '$' + Math.round(a/1e3) + 'k' : '$' + Math.round(a); return n < 0 ? '−' + t : t; };
 
       html += `<div class="revenue-card">
         <div class="revenue-title">${T[currentLang].js_revenue_title}</div>
@@ -1072,7 +1199,7 @@ function analyseConversion() {
           </div>
         </div>
         <div class="rev-note">${T[currentLang].js_rev_note
-          .replace('{lift}', (liftAbs*100).toFixed(2))
+          .replace('{lift}', signed(liftAbs*100, v => v.toFixed(2))).replace('{L}', lvl)
           .replace('{visitors}', monthlyVisitors.toLocaleString())
           .replace('{aov}', avgOrder.toFixed(0))}</div>
       </div>`;
@@ -1086,7 +1213,7 @@ function analyseConversion() {
       type: T[currentLang].js_results_conv,
       verdict: verdictText,
       status: sigBetter ? 'win' : sigWorse ? 'lose' : 'neutral',
-      meta: `${(B.p*100).toFixed(2)}% vs ${(A.p*100).toFixed(2)}% · ${liftPct>0?'+':''}${liftPct.toFixed(1)}% · p=${pVal.toFixed(3)}`,
+      meta: `${(B.p*100).toFixed(2)}% vs ${(A.p*100).toFixed(2)}% · ${liftTxt(1)} · ${fmtPval(pVal)}`,
       inputs: [
         { k: T[currentLang].ri_control, v: `${A.n.toLocaleString()} ${T[currentLang].ri_users}, ${A.c.toLocaleString()} ${T[currentLang].ri_conv} (${(A.p*100).toFixed(2)}%)` },
         { k: T[currentLang].ri_variant, v: `${B.n.toLocaleString()} ${T[currentLang].ri_users}, ${B.c.toLocaleString()} ${T[currentLang].ri_conv} (${(B.p*100).toFixed(2)}%)` },
@@ -1120,9 +1247,9 @@ function analyseConversion() {
       const comps = variants.map((v, i) => {
         if (i === 0) return null;
         const seAB = Math.sqrt(A.p*(1-A.p)/A.n + v.p*(1-v.p)/v.n);
-        const zAB = (v.p - A.p) / seAB;
+        const zAB = seAB > 0 ? (v.p - A.p) / seAB : 0;   // both groups at 0% or both at 100%: no difference
         const pvAB = 2*normSF(Math.abs(zAB));
-        return { i, p: pvAB, lift: (v.p-A.p)/A.p*100 };
+        return { i, p: pvAB, lift: (v.p-A.p)*100, rel: A.p > 0 ? signed((v.p-A.p)/A.p*100, x => x.toFixed(2)+'%') : signed((v.p-A.p)*100, x => x.toFixed(2)+' '+Lt('vd_pp')) };
       });
       // 2) Holm step-down: sort ascending, threshold alpha/(k-rank), stop at first non-rejection
       const ordered = comps.filter(Boolean).slice().sort((a,b)=>a.p-b.p);
@@ -1145,10 +1272,9 @@ function analyseConversion() {
       if (bestIdx === -1) { // no significant winner — flag the top raw rate (non-committal)
         variants.forEach((v, i) => { if (v.p > bestRate) { bestRate = v.p; bestIdx = i; } });
       }
-      const anyWinner = Object.values(holmSig).some(Boolean);
 
-      if (anyWinner && bestIdx > 0) {
-        html += `<div class="best-variant-banner">${ic('award')} ${T[currentLang].js_best_variant || 'Best variant'}: <strong>${String.fromCharCode(65+bestIdx)}</strong> — ${(variants[bestIdx].p*100).toFixed(2)}% (${comps[bestIdx].lift>0?'+':''}${comps[bestIdx].lift.toFixed(1)}% ${T[currentLang].js_vs_control || 'vs control'})</div>`;
+      if (bestIdx > 0 && holmSig[bestIdx] && comps[bestIdx].lift > 0) {
+        html += `<div class="best-variant-banner">${ic('award')} ${T[currentLang].js_best_variant || 'Best variant'}: <strong>${String.fromCharCode(65+bestIdx)}</strong> — ${(variants[bestIdx].p*100).toFixed(2)}% (${comps[bestIdx].rel} ${T[currentLang].js_vs_control || 'vs control'})</div>`;
       }
 
       // Full table for all variants
@@ -1161,7 +1287,6 @@ function analyseConversion() {
       variants.forEach((v, i) => {
         const tag = String.fromCharCode(65+i);
         const sd = Math.sqrt(v.p*(1-v.p));
-        const cv = sd / v.p;
         const zm = normInvCDF(1 - alpha/2);
         const cilo = ((v.p - zm*Math.sqrt(v.p*(1-v.p)/v.n))*100).toFixed(2);
         const cihi = ((v.p + zm*Math.sqrt(v.p*(1-v.p)/v.n))*100).toFixed(2);
@@ -1169,13 +1294,13 @@ function analyseConversion() {
         if (i > 0) {
           const c = comps[i];
           const sig = holmSig[i];
-          const col = sig ? RC.GR : RC.MUTED;
-          liftTd = `<span style="color:${col};font-weight:600">${c.lift>0?'+':''}${c.lift.toFixed(2)}%</span>`;
+          const col = !sig ? RC.MUTED : c.lift > 0 ? RC.GR : RC.RED;
+          liftTd = `<span style="color:${col};font-weight:600">${c.rel}</span>`;
           pTd = `<span style="color:${col};font-weight:600">${c.p<0.0001?'< 0.0001':c.p.toFixed(4)}</span>`;
-          holmTd = sig ? `<span style="color:${RC.GR};font-weight:700">✓ ${T[currentLang].js_holm_sig || 'significant'}</span>`
+          holmTd = sig ? `<span style="color:${col};font-weight:700">${c.lift > 0 ? '✓' : '▼'} ${T[currentLang].js_holm_sig || 'significant'}</span>`
                        : `<span style="color:var(--ink-faint)">${T[currentLang].js_holm_ns || 'not sig.'}</span>`;
         }
-        const isBest = (i === bestIdx && anyWinner && bestIdx > 0);
+        const isBest = (i > 0 && i === bestIdx && holmSig[i] && comps[i].lift > 0);
         const rowStyle = isBest ? `style="background:${RC.GRL || 'rgba(26,122,74,0.10)'}"`
                                 : (i===0 ? '' : `style="background:rgba(91,80,200,0.03)"`);
         html += `<tr ${rowStyle}>
@@ -1183,7 +1308,7 @@ function analyseConversion() {
           <td>${v.n.toLocaleString()}</td>
           <td><strong>${(v.p*100).toFixed(2)}%</strong></td>
           <td>${(sd*100).toFixed(2)}%</td>
-          <td>${cv.toFixed(2)}</td>
+          <td>${fmtCV(sd, v.p)}</td>
           <td>[${cilo}%, ${cihi}%]</td>
           <td>${liftTd}</td>
           <td>${pTd}</td>
@@ -1210,21 +1335,28 @@ function toggleSummaryInputs(tag) {
 }
 
 // ── Parse a variant block (textarea or summary stats) ──
-function parseBlock(block) {
-  const ta = block.querySelector('.cv-raw-ta');
-  const raw = ta ? ta.value.trim() : '';
+// Returns { vals?, mean, sd, n, comma } or { err: message }.
+function parseBlock(block, letter, emptyKey) {
+  const raw = block.querySelector('.cv-raw-ta')?.value.trim() || '';
   if (raw) {
-    const vals = raw.split(/[\s,;]+/).map(Number).filter(v => !isNaN(v));
-    if (vals.length < 2) return null;
-    const m = mean(vals);
-    const sd = Math.sqrt(variance(vals));
-    return { vals, mean: m, sd, n: vals.length };
+    const r = parseNumberList(raw);
+    if (r.err) return { err: parseErrText(r, letter) };
+    if (r.vals.length < 2) return { err: Lt('vd_e_few', { v: letter }) };
+    return { vals: r.vals, mean: mean(r.vals), sd: Math.sqrt(variance(r.vals)), n: r.vals.length, comma: r.comma };
   }
-  const m = parseFloat(block.querySelector('.cv-mean')?.value);
-  const s = parseFloat(block.querySelector('.cv-sd')?.value);
-  const n = parseFloat(block.querySelector('.cv-n')?.value);
-  if (isNaN(m)||isNaN(s)||isNaN(n)||s<0||n<2) return null;
+  const g = c => parseFloat(block.querySelector(c)?.value);
+  const m = g('.cv-mean'), s = g('.cv-sd'), n = g('.cv-n');
+  if (isNaN(m) || isNaN(s) || isNaN(n)) return { err: T[currentLang][emptyKey] };
+  if (s < 0 || n < 2 || !Number.isInteger(n)) return { err: Lt('vd_e_summary', { v: letter }) };
   return { mean: m, sd: s, n };
+}
+// Two groups read the same way; "1,5" as a decimal in one and as two values in the other is a contradiction.
+function parseTwoBlocks(blocks, emptyKey) {
+  const A = parseBlock(blocks[0], 'A', emptyKey), B = parseBlock(blocks[1], 'B', emptyKey);
+  if (A.err || B.err) return { err: A.err || B.err };
+  if (A.comma && B.comma && A.comma !== B.comma) return { err: Lt('vd_e_commas') };
+  if (A.sd === 0 && B.sd === 0) return { err: Lt('vd_e_novar') };
+  return { A, B };
 }
 
 // ── Variance diagnostics ──
@@ -1237,8 +1369,9 @@ function skewness(vals) {
 
 function varianceDiagnostics(A, B) {
   const warnings = [];
-  const cvA = A.sd / Math.abs(A.mean);
-  const cvB = B.sd / Math.abs(B.mean);
+  const cvA = A.mean ? A.sd / Math.abs(A.mean) : 0;   // CV has no meaning around a zero mean
+  const cvB = B.mean ? B.sd / Math.abs(B.mean) : 0;
+  let skewWarned = false;
   const varRatio = A.sd > 0 && B.sd > 0 ? Math.max(A.sd**2, B.sd**2) / Math.min(A.sd**2, B.sd**2) : 1;
   const minN = Math.min(A.n, B.n);
 
@@ -1248,6 +1381,7 @@ function varianceDiagnostics(A, B) {
     const skA = skewness(A.vals), skB = skewness(B.vals);
     const maxSk = Math.max(Math.abs(skA), Math.abs(skB));
     if (maxSk > 2) {
+      skewWarned = true;
       warnings.push({ level:'warn', text:
         (T[currentLang].an_skew_warn || '')
           .replace('{n}', minN)
@@ -1256,37 +1390,17 @@ function varianceDiagnostics(A, B) {
     }
   }
 
-  if (cvA > 1 || cvB > 1) {
-    const which = cvA > cvB ? `A (CV=${cvA.toFixed(2)})` : `B (CV=${cvB.toFixed(2)})`;
-    warnings.push({ level:'warn', text:
-      `<strong>High variance in variant ${which}:</strong> the standard deviation exceeds the mean, which usually means a heavy-tailed distribution — a few whale users dominating. Welch's t-test still works at large n, but consider <strong>winsorising at the 99th percentile</strong> to cap outliers, or using <strong>CUPED</strong> with pre-experiment data to reduce variance by 30–50%. Both reduce noise without biasing your result.`
-    });
-  }
+  if (cvA > 1 || cvB > 1) warnings.push({ level: 'warn', text: Lt('vd_highvar', { v: cvA > cvB ? 'A' : 'B', cv: Math.max(cvA, cvB).toFixed(2) }) });
 
-  if (varRatio > 4) {
-    warnings.push({ level:'warn', text:
-      `<strong>Unequal variances:</strong> one group's variance is ${varRatio.toFixed(1)}× larger than the other's. Welch's t handles this correctly (unlike Student's t), so the p-value is still valid. But the large variance difference itself is a finding — the variant may affect some users much more than others.`
-    });
-  }
+  if (varRatio > 4) warnings.push({ level: 'warn', text: Lt('vd_uneqvar', { r: varRatio.toFixed(1) }) });
 
   if (minN < 30 && (cvA > 0.5 || cvB > 0.5)) {
-    warnings.push({ level:'warn', text:
-      `<strong>Small sample + skewed data (n = ${minN}):</strong> the Central Limit Theorem hasn't fully applied yet. Consider <strong>Mann–Whitney U</strong> — it's more reliable than t-test when n < 30 and data is non-normal. It tests whether values in B tend to be higher than in A, without assuming a distribution shape.`
-    });
-  } else if (minN < 200 && (cvA > 1 || cvB > 1)) {
-    warnings.push({ level:'info', text:
-      `With n = ${minN} and high variance you may have low power. Even if p > 0.05, a real effect might exist but be invisible at this sample size. Run the sample size calculator to check how much data you actually need.`
-    });
-  }
+    if (!skewWarned) warnings.push({ level: 'warn', text: Lt('vd_small', { n: minN }) });
+  } else if (minN < 200 && (cvA > 1 || cvB > 1)) warnings.push({ level: 'info', text: Lt('vd_lowpower', { n: minN }) });
 
   if (A.vals && B.vals) {
-    const zerosA = A.vals.filter(v => v === 0).length / A.n;
-    const zerosB = B.vals.filter(v => v === 0).length / B.n;
-    if (zerosA > 0.3 || zerosB > 0.3) {
-      warnings.push({ level:'warn', text:
-        `<strong>${Math.round(Math.max(zerosA,zerosB)*100)}% of values are zero</strong> — zero-inflated distribution, common for revenue. Welch's t still works at large n, but consider separating the analysis: (1) <strong>conversion test</strong> — did they buy at all? (use Z-test), then (2) <strong>average value among buyers only</strong> — how much did they spend? This gives cleaner, more actionable signals.`
-      });
-    }
+    const z = Math.max(...[A, B].map(g => g.vals.filter(v => v === 0).length / g.n));
+    if (z > 0.3) warnings.push({ level: 'warn', text: Lt('vd_zeros', { z: Math.round(z * 100) }) });
   }
   return warnings;
 }
@@ -1301,14 +1415,18 @@ function renderDiagnostics(warnings) {
 // ── Shared t-test result builder ──
 function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, headerLabel, fmtFn, isRatio = false, extraNote = '') {
   const se   = Math.sqrt(A.sd**2/A.n + B.sd**2/B.n);
-  const t    = (B.mean - A.mean) / se;
+  if (!(se > 0)) { showInlineError(resultBoxId, Lt('vd_e_novar')); return false; }
+  const diff = B.mean - A.mean;
+  const t    = diff / se;
   const df   = (A.sd**2/A.n + B.sd**2/B.n)**2 / ((A.sd**2/A.n)**2/(A.n-1) + (B.sd**2/B.n)**2/(B.n-1));
   // p-value from Student's t with Welch–Satterthwaite df (not the normal approximation)
   const pVal = tails === 2 ? 2*tSF(Math.abs(t), df) : tSF(t, df);
   const sig  = pVal < alpha;
-  const liftPct = (B.mean - A.mean) / A.mean * 100;
-  const sigBetter = sig && liftPct > 0;
-  const sigWorse  = sig && liftPct < 0;
+  const liftPct = diff / A.mean * 100;
+  const liftTxt = d => A.mean > 0 ? (liftPct>0?'+':'')+liftPct.toFixed(d)+'%' : signed(diff, fmtFn);
+  // The verdict follows the difference itself: with a negative control mean a percentage would flip the sign.
+  const sigBetter = sig && diff > 0;
+  const sigWorse  = sig && diff < 0;
   const cs = ciSpec(alpha, tails), lvl = cs.level;
   const ci95 = tInv(cs.q, df) * se;
   const tq = n => tInv(cs.q, n - 1);   // per-group interval quantile
@@ -1325,13 +1443,13 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
   html += `<div class="ar-stats">
     <div class="ar-stat"><strong>${fmtFn(A.mean)}</strong>${T[currentLang].js_control_avg}</div>
     <div class="ar-stat"><strong>${fmtFn(B.mean)}</strong>${T[currentLang].js_variant_avg}</div>
-    <div class="ar-stat"><strong>${liftPct>0?'+':''}${liftPct.toFixed(1)}%</strong>${T[currentLang].js_rel_lift}<span class="ar-stat-ci">${relTxt(relLiftCI(A.mean, A.sd/Math.sqrt(A.n), B.mean, B.sd/Math.sqrt(B.n), tInv(cs.q, df)))}</span></div>
+    ${liftTile(A.mean, diff, liftTxt(1), A.mean > 0 ? relTxt(relLiftCI(A.mean, A.sd/Math.sqrt(A.n), B.mean, B.sd/Math.sqrt(B.n), tInv(cs.q, df))) : '', fmtFn, ci95, lvl)}
     <div class="ar-stat"><strong>±${fmtFn(ci95)}</strong>${T[currentLang].js_margin.replace('{L}', lvl)}</div>
     <div class="ar-stat"><strong>${A.sd.toFixed(2)} / ${B.sd.toFixed(2)}</strong>${T[currentLang].js_ctrl_var}</div>
-    <div class="ar-stat"><strong>${(A.sd/Math.abs(A.mean)).toFixed(2)} / ${(B.sd/Math.abs(B.mean)).toFixed(2)}</strong>${T[currentLang].js_cv_ctrl_var}</div>
+    <div class="ar-stat"><strong>${fmtCV(A.sd, A.mean)} / ${fmtCV(B.sd, B.mean)}</strong>${T[currentLang].js_cv_ctrl_var}</div>
   </div>`;
 
-  html += extraNote;
+  html += liftNaNote(A.mean) + commaNote(A, B) + extraNote;
   html += renderDiagnostics(diags);
   if (isRatio) html += `<div class="notice info" style="margin-top:12px"><strong>${T[currentLang].res_ratio_note_b}</strong> ${T[currentLang].res_ratio_note}</div>`;
 
@@ -1360,24 +1478,22 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
         <tr>
           <td><span style="color:${RC.P};font-weight:700">◆ A</span></td>
           <td>${A.n.toLocaleString()}</td><td><strong>${fmtFn(A.mean)}</strong></td>
-          <td>${A.sd.toFixed(3)}</td><td>${(A.sd/Math.abs(A.mean)).toFixed(2)}</td>
+          <td>${A.sd.toFixed(3)}</td><td>${fmtCV(A.sd, A.mean)}</td>
           <td>[${ciAlo}, ${ciAhi}]</td><td>—</td><td>—</td>
         </tr>
         <tr style="background:${sigBetter?'rgba(26,122,74,0.06)':sigWorse?'rgba(194,65,12,0.06)':'rgba(91,80,200,0.04)'}">
           <td><span style="color:${sigBetter?RC.GR:sigWorse?RC.RED:RC.P};font-weight:700">${sigBetter?'★':sigWorse?'▼':'◆'} B</span></td>
           <td>${B.n.toLocaleString()}</td><td><strong>${fmtFn(B.mean)}</strong></td>
-          <td>${B.sd.toFixed(3)}</td><td>${(B.sd/Math.abs(B.mean)).toFixed(2)}</td>
+          <td>${B.sd.toFixed(3)}</td><td>${fmtCV(B.sd, B.mean)}</td>
           <td>[${ciBlo}, ${ciBhi}]</td>
-          <td style="color:${sigBetter?RC.GR:sigWorse?RC.RED:RC.MUTED};font-weight:600">${liftPct>0?'+':''}${liftPct.toFixed(2)}%</td>
+          <td style="color:${sigBetter?RC.GR:sigWorse?RC.RED:RC.MUTED};font-weight:600">${liftTxt(2)}</td>
           <td style="color:${sigBetter?RC.GR:sigWorse?RC.RED:RC.MUTED};font-weight:600">${pDisplay}</td>
         </tr>
       </tbody>
     </table>
   </div>`;
 
-  html += sigBetter
-    ? `<div class="notice success" style="margin-top:12px"><strong>${T[currentLang].js_before_ship}</strong><ul style="margin-top:6px;padding-left:16px"><li>${T[currentLang].js_guardrails}</li><li>${T[currentLang].js_segments}</li></ul></div>`
-    : `<div class="notice info" style="margin-top:12px"><strong>${T[currentLang].js_not_sig}</strong> ${T[currentLang].js_keep_running}</div>`;
+  html += closingNote(sigBetter, sigWorse);
 
   html += '</div>';
   const box = document.getElementById(resultBoxId);
@@ -1387,7 +1503,7 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
     type: headerLabel,
     verdict: verdictTextW,
     status: sigBetter ? 'win' : sigWorse ? 'lose' : 'neutral',
-    meta: `${fmtFn(B.mean)} vs ${fmtFn(A.mean)} · ${liftPct>0?'+':''}${liftPct.toFixed(1)}% · p=${pVal.toFixed(3)}`,
+    meta: `${fmtFn(B.mean)} vs ${fmtFn(A.mean)} · ${liftTxt(1)} · ${fmtPval(pVal)}`,
     inputs: [
       { k: T[currentLang].ri_control, v: `${T[currentLang].ri_mean} ${fmtFn(A.mean)}, SD ${A.sd.toFixed(2)}, n=${A.n.toLocaleString()}` },
       { k: T[currentLang].ri_variant, v: `${T[currentLang].ri_mean} ${fmtFn(B.mean)}, SD ${B.sd.toFixed(2)}, n=${B.n.toLocaleString()}` },
@@ -1400,43 +1516,54 @@ function runWelchT(A, B, alpha, tails, resultBoxId, chartBarId, chartNullId, hea
     const ciB = tq(B.n) * B.sd / Math.sqrt(B.n);
     drawBarsCI(chartBarId,
       [{label:'A', subLabel:T[currentLang].res_lbl_control, val:A.mean, ci:ciA, col:RC.P, colFill:RC.PL},
-       {label:'B', subLabel:'', val:B.mean, ci:ciB, col:sig?RC.GR:RC.P, colFill:sig?RC.GRL:RC.PL}],
+       {label:'B', subLabel:'', val:B.mean, ci:ciB, col:sigBetter?RC.GR:sigWorse?RC.RED:RC.P, colFill:sigBetter?RC.GRL:sigWorse?RC.REDL:RC.PL}],
       fmtFn);
     drawNullDist(chartNullId, A.mean, B.mean, se, t, alpha, tails, sig, fmtFn, df);
   }, 20);
+  return true;
 }
 
 // ── Analyse continuous ──
 function analyseContinuous() {
   const blocks = document.querySelectorAll('#cont-variants .cont-variant-block');
   if (blocks.length < 2) { showInlineError('cont-result', T[currentLang].js_err_need_two); return; }
-  const A = parseBlock(blocks[0]);
-  const B = parseBlock(blocks[1]);
-  if (!A||!B) { showInlineError('cont-result', T[currentLang].js_err_paste_values); return; }
+  lastShare.continuous = null;
+  const two = parseTwoBlocks(blocks, 'js_err_paste_values');
+  if (two.err) { showInlineError('cont-result', two.err); return; }
+  const { A, B } = two;
   const alpha = parseFloat(document.querySelector('input[name="ac-alpha"]:checked').value);
   const tails = parseInt(document.querySelector('input[name="ac-tails"]:checked').value);
   const L = T[currentLang];
   if (document.getElementById('cont-cuped-on')?.checked) {
     // CUPED: needs per-user values in both groups and, for each user, the same metric before the test.
-    const pre = [...blocks].slice(0, 2).map(b => (b.querySelector('.cv-pre-ta')?.value || '').trim().split(/[\s,;]+/).filter(Boolean).map(Number));
+    const preR = [...blocks].slice(0, 2).map(b => parseNumberList(b.querySelector('.cv-pre-ta')?.value || ''));
     if (!A.vals || !B.vals) { showInlineError('cont-result', L.cu_err_raw); return; }
-    if (pre.some(p => p.some(v => !isFinite(v))) || pre[0].length !== A.vals.length || pre[1].length !== B.vals.length) {
+    const badPre = preR.findIndex(p => p.err);
+    if (badPre >= 0) { showInlineError('cont-result', parseErrText(preR[badPre], vLetter(badPre))); return; }
+    const pre = preR.map(p => p.vals);
+    if (pre[0].length !== A.vals.length || pre[1].length !== B.vals.length) {
       showInlineError('cont-result', L.cu_err_len.replace('{a}', A.vals.length).replace('{b}', B.vals.length).replace('{pa}', pre[0].length).replace('{pb}', pre[1].length));
       return;
     }
     const r = cupedAdjust([{ y: A.vals, x: pre[0] }, { y: B.vals, x: pre[1] }]);
     const st = v => ({ vals: v, mean: mean(v), sd: Math.sqrt(variance(v)), n: v.length });
     const raw = welchT(A, B, tails);
-    const note = `<div class="notice info cuped-note" style="margin-top:12px"><strong>CUPED.</strong> ` +
-      L.cu_note.replace('{theta}', r.theta.toFixed(3)).replace('{rho}', r.rho.toFixed(2))
-        .replace('{red}', Math.round(r.varReduction * 100)).replace('{lift}', fmtRelPct(raw.liftPct / 100))
-        .replace('{p}', fmtPval(raw.p)) + `</div>`;
-    runWelchT(st(r.adj[0]), st(r.adj[1]), alpha, tails, 'cont-result', 'res-chart-cont-bars', 'res-chart-cont-lift',
-      L.res_hdr_cont + ' · CUPED', v => v.toFixed(2), false, note);
+    const cu = [r.theta, r.rho, r.varReduction, raw.liftPct, raw.p];
+    const aA = st(r.adj[0]), aB = st(r.adj[1]); aA.comma = A.comma; aB.comma = B.comma;
+    if (runWelchT(aA, aB, alpha, tails, 'cont-result', 'res-chart-cont-bars', 'res-chart-cont-lift',
+      L.res_hdr_cont + ' · CUPED', v => v.toFixed(2), false, cupedNote(cu)))
+      lastShare.continuous = { m: 'cont', d: shareStats(aA, aB), a: alpha, t: tails, cu: cu.join('_') };
     return;
   }
-  runWelchT(A, B, alpha, tails, 'cont-result', 'res-chart-cont-bars', 'res-chart-cont-lift',
-    L.res_hdr_cont, v => v.toFixed(2));
+  const cu = !A.vals && !B.vals && sharedCuped;   // opened from a link that carries a CUPED result
+  if (runWelchT(A, B, alpha, tails, 'cont-result', 'res-chart-cont-bars', 'res-chart-cont-lift',
+    L.res_hdr_cont + (cu ? ' · CUPED' : ''), v => v.toFixed(2), false, cu ? cupedNote(cu) : ''))
+    lastShare.continuous = { m: 'cont', d: shareStats(A, B), a: alpha, t: tails, cu: cu ? cu.join('_') : '' };
+}
+// cu = [θ, ρ, variance reduction, lift without CUPED in %, p-value without CUPED]
+function cupedNote(cu) {
+  return `<div class="notice info cuped-note" style="margin-top:12px"><strong>CUPED.</strong> ` +
+    Lt('cu_note', { theta: cu[0].toFixed(3), rho: cu[1].toFixed(2), red: Math.round(cu[2] * 100), lift: isFinite(cu[3]) ? fmtRelPct(cu[3] / 100) : '—', p: fmtPval(cu[4]) }) + `</div>`;
 }
 // Show or hide the "before the test" inputs used by CUPED.
 function toggleCuped(on) {
@@ -1479,44 +1606,49 @@ function parseDeltaGroup(el) {
   if (ratioInput === 'sums') {
     const g = c => parseFloat(el.querySelector('.rd-' + c).value);
     const s = { n: g('n'), sx: g('sx'), sy: g('sy'), sxx: g('sxx'), syy: g('syy'), sxy: g('sxy') };
-    if (Object.values(s).some(v => !isFinite(v)) || s.n < 2) return { err: 'rd_err_sums' };
+    if (Object.values(s).some(v => !isFinite(v)) || s.n < 2 || !Number.isInteger(s.n)) return { err: 'rd_err_sums' };
+    // Σx² can never be below (Σx)²/n: if it is, two of the sums were mixed up. The same holds for y and for the covariance.
+    const vx = s.sxx - s.sx ** 2 / s.n, vy = s.syy - s.sy ** 2 / s.n, c = s.sxy - s.sx * s.sy / s.n, tol = 1e-6;
+    if (vx < -tol * s.sxx || vy < -tol * s.syy || c * c > Math.max(vx, 0) * Math.max(vy, 0) * (1 + tol) + tol * s.sxx * s.syy) return { err: 'vd_e_sums' };
     if (s.sy <= 0) return { err: 'rd_err_zero_den' };
     return s;
   }
-  const lines = el.querySelector('.rd-pairs').value.split(/\n+/).map(l => l.trim()).filter(Boolean);
-  const pairs = [];
-  for (const l of lines) {
-    const p = l.split(/[\s,;\t]+/).map(Number);
-    if (p.length < 2 || !isFinite(p[0]) || !isFinite(p[1]) || p[1] < 0) return { err: 'rd_err_pairs' };
-    pairs.push([p[0], p[1]]);
-  }
-  if (pairs.length < 2) return { err: 'rd_err_pairs' };
-  const s = ratioSums(pairs);
+  const txt = el.querySelector('.rd-pairs').value.trim();
+  if (!txt) return { err: 'rd_err_pairs' };
+  const r = parseNumberPairs(txt);
+  if (r.err) return { msg: parseErrText({ err: r.err === 'bad' ? 'shape' : r.err, sample: r.sample }, el.dataset.tag) };
+  if (r.pairs.length < 2) return { err: 'rd_err_pairs' };
+  const s = ratioSums(r.pairs);
   if (s.sy <= 0) return { err: 'rd_err_zero_den' };
+  s.comma = r.comma;
   return s;
 }
 function analyseRatio() {
   const alpha = parseFloat(document.querySelector('input[name="ar-alpha"]:checked').value);
   const tails = parseInt(document.querySelector('input[name="ar-tails"]:checked').value);
+  lastShare.ratio = null;
   if (ratioMode === 'delta') {
     const g = document.querySelectorAll('#ratio-delta .rd-group');
     const A = parseDeltaGroup(g[0]), B = parseDeltaGroup(g[1]);
-    const e = A.err || B.err;
-    if (e) { showInlineError('ratio-result', T[currentLang][e]); return; }
-    runDeltaRatio(A, B, alpha, tails);
+    const e = [A, B].find(x => x.err || x.msg);
+    if (e) { showInlineError('ratio-result', e.msg || Lt(e.err)); return; }
+    if (A.comma && B.comma && A.comma !== B.comma) { showInlineError('ratio-result', Lt('vd_e_commas')); return; }
+    if (runDeltaRatio(A, B, alpha, tails))
+      lastShare.ratio = { m: 'ratio', d: [A, B].map(s => [s.n, s.sx, s.sy, s.sxx, s.syy, s.sxy].join('_')).join('~'), a: alpha, t: tails };
     return;
   }
   const blocks = document.querySelectorAll('#ratio-variants .cont-variant-block');
   if (blocks.length < 2) { showInlineError('ratio-result', T[currentLang].js_err_need_two); return; }
-  const A = parseBlock(blocks[0]);
-  const B = parseBlock(blocks[1]);
-  if (!A||!B) { showInlineError('ratio-result', T[currentLang].js_err_paste_ratio); return; }
-  runWelchT(A, B, alpha, tails, 'ratio-result', 'res-chart-ratio-bars', 'res-chart-ratio-lift',
-    T[currentLang].res_hdr_ratio, v => v.toFixed(3), true);
+  const two = parseTwoBlocks(blocks, 'js_err_paste_ratio');
+  if (two.err) { showInlineError('ratio-result', two.err); return; }
+  if (runWelchT(two.A, two.B, alpha, tails, 'ratio-result', 'res-chart-ratio-bars', 'res-chart-ratio-lift',
+    T[currentLang].res_hdr_ratio, v => v.toFixed(3), true))
+    lastShare.ratio = { m: 'ratiou', d: shareStats(two.A, two.B), a: alpha, t: tails };
 }
 function runDeltaRatio(sA, sB, alpha, tails) {
   const L = T[currentLang];
   const r = ratioDeltaTest(sA, sB, tails), A = r.A, B = r.B;
+  if (!(r.se > 0) || !isFinite(r.z)) { showInlineError('ratio-result', Lt('vd_e_novar')); return false; }
   const sig = r.p < alpha, better = sig && r.diff > 0, worse = sig && r.diff < 0;
   const cs = ciSpec(alpha, tails), zc = normInvCDF(cs.q), lvl = cs.level;
   const rel = relLiftCI(A.R, A.se, B.R, B.se, zc);
@@ -1530,9 +1662,11 @@ function runDeltaRatio(sA, sB, alpha, tails) {
   html += `<div class="ar-stats">
     <div class="ar-stat"><strong>${f(A.R)}</strong>${L.rd_ratio_a}</div>
     <div class="ar-stat"><strong>${f(B.R)}</strong>${L.rd_ratio_b}</div>
-    <div class="ar-stat"><strong>${pct(rel.rel)}</strong>${L.js_rel_lift}<span class="ar-stat-ci">${L.js_rel_ci.replace('{L}', lvl).replace('{lo}', pct(rel.lo)).replace('{hi}', pct(rel.hi))}</span></div>
+    ${liftTile(A.R, r.diff, pct(rel.rel), Lt('js_rel_ci', { L: lvl, lo: pct(rel.lo), hi: pct(rel.hi) }), f, zc * r.se, lvl)}
     <div class="ar-stat"><strong>±${f(zc * r.se)}</strong>${L.js_margin.replace('{L}', lvl)}</div>
   </div>`;
+  const relTxt2 = A.R > 0 ? pct(rel.rel) : signed(r.diff, f);
+  html += liftNaNote(A.R) + commaNote({ ...A, comma: sA.comma }, { ...B, comma: sB.comma });
   html += `<div class="notice info" style="margin-top:12px"><strong>${L.rd_note_b}</strong> ${L.rd_note}</div>`;
   html += `<div class="res-chart-grid">
     <div class="chart-card" style="margin-bottom:0">
@@ -1554,17 +1688,15 @@ function runDeltaRatio(sA, sB, alpha, tails) {
   html += `<div class="scroll-x" style="margin-top:16px"><table class="ref-table" style="min-width:560px">
     <thead><tr><th>${L.res_th_variant}</th><th>${L.rd_th_users}</th><th>Σx</th><th>Σy</th><th>${L.rd_th_ratio}</th><th>${L.res_th_ci.replace('{L}', lvl)}</th><th>Δ vs A</th><th>${L.res_th_p}</th></tr></thead>
     <tbody>${row('◆ A', A, { bg: '', col: RC.P, d: '—', p: '—' })}
-    ${row((better ? '★' : worse ? '▼' : '◆') + ' B', B, { bg: '', col: better ? RC.GR : worse ? RC.RED : RC.P, d: `<span style="color:${col};font-weight:600">${pct(r.liftPct / 100)}</span>`, p: `<span style="color:${col};font-weight:600">${pDisp}</span>` })}</tbody></table></div>`;
-  html += better
-    ? `<div class="notice success" style="margin-top:12px"><strong>${L.js_before_ship}</strong><ul style="margin-top:6px;padding-left:16px"><li>${L.js_guardrails}</li><li>${L.js_segments}</li></ul></div>`
-    : `<div class="notice info" style="margin-top:12px"><strong>${L.js_not_sig}</strong> ${L.js_keep_running}</div>`;
+    ${row((better ? '★' : worse ? '▼' : '◆') + ' B', B, { bg: '', col: better ? RC.GR : worse ? RC.RED : RC.P, d: `<span style="color:${col};font-weight:600">${relTxt2}</span>`, p: `<span style="color:${col};font-weight:600">${pDisp}</span>` })}</tbody></table></div>`;
+  html += closingNote(better, worse);
   html += '</div>';
   const box = document.getElementById('ratio-result');
   box.innerHTML = html; box.classList.remove('hidden');
   scrollToResultMobile(box);
   saveRecentResult({
     type: L.res_hdr_ratio_delta, verdict: vText, status: better ? 'win' : worse ? 'lose' : 'neutral',
-    meta: `${f(B.R)} vs ${f(A.R)} · ${pct(rel.rel)} · p=${r.p.toFixed(3)}`,
+    meta: `${f(B.R)} vs ${f(A.R)} · ${relTxt2} · ${fmtPval(r.p)}`,
     inputs: [
       { k: L.ri_control, v: `${f(A.R)} (n=${A.n.toLocaleString()})` },
       { k: L.ri_variant, v: `${f(B.R)} (n=${B.n.toLocaleString()})` },
@@ -1574,9 +1706,10 @@ function runDeltaRatio(sA, sB, alpha, tails) {
   setTimeout(() => {
     drawBarsCI('res-chart-ratio-bars',
       [{ label: 'A', subLabel: L.res_lbl_control, val: A.R, ci: zc * A.se, col: RC.P, colFill: RC.PL },
-       { label: 'B', subLabel: '', val: B.R, ci: zc * B.se, col: sig ? RC.GR : RC.P, colFill: sig ? RC.GRL : RC.PL }], f);
+       { label: 'B', subLabel: '', val: B.R, ci: zc * B.se, col: better ? RC.GR : worse ? RC.RED : RC.P, colFill: better ? RC.GRL : worse ? RC.REDL : RC.PL }], f);
     drawNullDist('res-chart-ratio-lift', A.R, B.R, r.se, r.z, alpha, tails, sig, f);
   }, 20);
+  return true;
 }
 
 // ── Result charts ────────────────────────────────────
@@ -1622,12 +1755,12 @@ function copyCodeBlock(btn) {
     }, 1600);
   };
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopyCode(text, done));
   } else {
-    fallbackCopy(text, done);
+    fallbackCopyCode(text, done);
   }
 }
-function fallbackCopy(text, done) {
+function fallbackCopyCode(text, done) {
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.style.position = 'fixed'; ta.style.opacity = '0';
@@ -2120,7 +2253,7 @@ function drawConvCharts(A, B, se, z, pVal, sig, alpha, tails, zc = 1.96) {
   const ciB = zc * Math.sqrt(B.p*(1-B.p)/B.n);
   drawBarsCI('res-chart-conv-bars',
     [{label:'A', subLabel:T[currentLang].res_lbl_control, val:A.p, ci:ciA, col:RC.P, colFill:RC.PL},
-     {label:'B', subLabel:'', val:B.p, ci:ciB, col:sig?RC.GR:RC.P, colFill:sig?RC.GRL:RC.PL}],
+     {label:'B', subLabel:'', val:B.p, ci:ciB, col:!sig?RC.P:B.p>A.p?RC.GR:RC.RED, colFill:!sig?RC.PL:B.p>A.p?RC.GRL:RC.REDL}],
     v => (v*100).toFixed(2)+'%');
   drawNullDist('res-chart-conv-lift', A.p, B.p, se, z, alpha, tails, sig,
     v => (v*100).toFixed(2)+'%');
@@ -2154,8 +2287,8 @@ function drawBarsCI(canvasId, bars, fmt) {
   const allWithCI = bars.flatMap(b => [b.val - b.ci, b.val + b.ci]);
   const dataMin = Math.min(...allWithCI);
   const dataMax = Math.max(...allWithCI);
-  const range = dataMax - dataMin || dataMax * 0.1;
-  const yMin = Math.max(0, dataMin - range * 0.5);
+  const range = dataMax - dataMin || Math.abs(dataMax) * 0.1 || 1;
+  const yMin = dataMin >= 0 ? Math.max(0, dataMin - range * 0.5) : dataMin - range * 0.5;
   const yMax = dataMax + range * 0.45;
 
   function toY(v) { return pad.t + ch - ((v - yMin) / (yMax - yMin)) * ch; }
@@ -2223,6 +2356,7 @@ function drawBarsCI(canvasId, bars, fmt) {
 
 // Chart 2: Null distribution of differences + observed marker
 function drawNullDist(canvasId, muA, muB, se, stat, alpha, tails, sig, fmt, df) {
+  if (!(se > 0) || !isFinite(muB - muA)) return;   // nothing to draw without variation
   const c = resCanvas(canvasId); if (!c) return;
   const { ctx, W, H } = c;
 
@@ -2246,8 +2380,7 @@ function drawNullDist(canvasId, muA, muB, se, stat, alpha, tails, sig, fmt, df) 
   function fillTail(from, to) {
     ctx.beginPath();
     ctx.moveTo(toX(from), toY(0));
-    const step = (to - from) / 60;
-    for (let x = from; x <= to; x += step)
+    for (let i = 0, x = from; i <= 60; i++, x = from + (to - from) * i / 60)
       ctx.lineTo(toX(x), toY(normPDF(x, 0, se)));
     ctx.lineTo(toX(to), toY(0)); ctx.closePath();
     ctx.fillStyle = 'rgba(194,65,12,0.18)'; ctx.fill();
@@ -2258,14 +2391,14 @@ function drawNullDist(canvasId, muA, muB, se, stat, alpha, tails, sig, fmt, df) 
   // Main bell fill
   ctx.beginPath();
   ctx.moveTo(toX(xMin), toY(0));
-  for (let x = xMin; x <= xMax; x += (xMax-xMin)/300)
+  for (let i = 0, x = xMin; i <= 300; i++, x = xMin + (xMax - xMin) * i / 300)
     ctx.lineTo(toX(x), toY(normPDF(x, 0, se)));
   ctx.lineTo(toX(xMax), toY(0)); ctx.closePath();
   ctx.fillStyle = 'rgba(91,80,200,0.1)'; ctx.fill();
 
   // Bell curve
   ctx.beginPath();
-  for (let x = xMin; x <= xMax; x += (xMax-xMin)/300) {
+  for (let i = 0, x = xMin; i <= 300; i++, x = xMin + (xMax - xMin) * i / 300) {
     const px = toX(x), py = toY(normPDF(x, 0, se));
     x === xMin ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
   }
@@ -2375,10 +2508,15 @@ function handleExcelDrop(ev, metric) {
   if (f) handleExcelFile(f, metric);
 }
 
+// CSV bytes → text: UTF-8 first, then the Windows Cyrillic code page that Russian Excel uses.
+function decodeCsv(buf) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { return new TextDecoder('windows-1251').decode(buf); }
+}
 function handleExcelFile(file, metric) {
   const L = T[currentLang] || {};
   if (!file) return;
-  if (typeof XLSX === 'undefined') {
+  const csv = /\.(csv|txt|tsv)$/i.test(file.name);
+  if (!csv && typeof XLSX === 'undefined') {
     upStatus(metric, 'up-err', L.up_err_lib || 'Spreadsheet library not loaded — check your connection and reload.');
     return;
   }
@@ -2386,19 +2524,27 @@ function handleExcelFile(file, metric) {
   reader.onerror = () => upStatus(metric, 'up-err', L.up_err_read || 'Could not read the file.');
   reader.onload = e => {
     try {
+      if (csv) {
+        // Read as text: the spreadsheet library drops commas inside numbers and turns "1,5" into 15.
+        const t = parseCSV(decodeCsv(e.target.result));
+        if (t.extra) { upStatus(metric, 'up-err', Lt('vd_u_extra', { s: escHtml(t.extra.slice(0, 60)) })); return; }
+        parseUploadedData(t.rows, metric, t.hint);
+        return;
+      }
       const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, blankrows: false });
       parseUploadedData(rows, metric);
     } catch (err) {
-      upStatus(metric, 'up-err', (L.up_err_parse || 'Could not parse the file: {e}').replace('{e}', err.message));
+      upStatus(metric, 'up-err', (L.up_err_parse || 'Could not parse the file: {e}').replace('{e}', escHtml(err.message)));
     }
   };
   reader.readAsArrayBuffer(file);
 }
 
-function parseUploadedData(rows, metric) {
+function parseUploadedData(rows, metric, hint) {
   const L = T[currentLang] || {};
+  forgetShared();
   if (!rows || rows.length < 2) {
     upStatus(metric, 'up-err', L.up_err_empty || 'The file looks empty. Expected a header row plus data rows.');
     return;
@@ -2412,7 +2558,7 @@ function parseUploadedData(rows, metric) {
     const found = (rows[0] || []).join(', ');
     upStatus(metric, 'up-err',
       (L.up_err_nogroup || 'No group column found. Expected one of: group, variant, arm (or Russian equivalents). Found: {f}')
-        .replace('{f}', found));
+        .replace('{f}', escHtml(found)));
     return;
   }
   const headers = rows[hIdx];
@@ -2427,6 +2573,13 @@ function parseUploadedData(rows, metric) {
     return;
   }
 
+  // Reader for one column; stops with a message when "1,234" could be either 1.234 or 1234.
+  const column = i => {
+    const r = columnReader(body.map(x => x[i]), hint);
+    if (r.err) upStatus(metric, 'up-err', Lt('vd_u_ambiguous', { c: escHtml(headers[i]), s: escHtml(r.sample) }));
+    return r.err ? null : r.read;
+  };
+
   // ── Conversion ──────────────────────────────────────────────────────
   if (metric === 'conversion') {
     if (ci < 0 && ei < 0) {
@@ -2439,13 +2592,17 @@ function parseUploadedData(rows, metric) {
       return;
     }
     const agg = {};
-    let badVal = 0;
+    let badVal = 0, badAgg = 0;
+    const rdN = ei >= 0 ? column(ei) : null, rdC = ei >= 0 && ci >= 0 ? column(ci) : null;
+    if (ei >= 0 && ci < 0) { upStatus(metric, 'up-err', L.up_err_noconv); return; }
+    if (ei >= 0 && (!rdN || !rdC)) return;
     for (const r of body) {
       const g = String(r[gi]).trim();
       if (!agg[g]) agg[g] = { n: 0, c: 0 };
       if (ei >= 0) {                          // pre-aggregated rows
-        agg[g].n += Number(r[ei]) || 0;
-        agg[g].c += Number(r[ci]) || 0;
+        const n = rdN(r[ei]), c = rdC(r[ci]);
+        if (!(n >= 0) || !(c >= 0) || c > n) { badAgg++; continue; }
+        agg[g].n += n; agg[g].c += c;
       } else {                                // raw per-user rows
         const raw = r[ci];
         const v = (raw === true || raw === 1 || raw === '1' || String(raw).trim().toLowerCase() === 'true') ? 1
@@ -2457,7 +2614,7 @@ function parseUploadedData(rows, metric) {
     }
     const groups = Object.keys(agg);
     if (groups.length < 2) {
-      upStatus(metric, 'up-err', (L.up_err_groups || 'Need exactly 2 groups, found {k}: {g}').replace('{k}', groups.length).replace('{g}', groups.join(', ')));
+      upStatus(metric, 'up-err', (L.up_err_groups || 'Need exactly 2 groups, found {k}: {g}').replace('{k}', groups.length).replace('{g}', escHtml(groups.join(', '))));
       return;
     }
     // control first: explicit "control"/"контроль", else alphabetical
@@ -2480,11 +2637,12 @@ function parseUploadedData(rows, metric) {
     html += '<table class="up-summary"><tr><th>' + (L.up_col_group || 'Group') + '</th><th>' + (L.up_col_n || 'Users') + '</th><th>' + (L.up_col_conv || 'Converted') + '</th><th>' + (L.up_col_rate || 'Rate') + '</th></tr>';
     use.forEach(g => {
       const a = agg[g];
-      html += `<tr><td>${g}</td><td>${a.n.toLocaleString()}</td><td>${a.c.toLocaleString()}</td><td>${(a.c/a.n*100).toFixed(2)}%</td></tr>`;
+      html += `<tr><td>${escHtml(g)}</td><td>${a.n.toLocaleString()}</td><td>${a.c.toLocaleString()}</td><td>${(a.c/a.n*100).toFixed(2)}%</td></tr>`;
     });
     html += '</table>';
-    if (groups.length > 2) html += '<div class="up-warn">' + (L.up_warn_extra || ic('alert') + ' {k} groups found — used the first two: {g}').replace('{k}', groups.length).replace('{g}', use.join(', ')) + '</div>';
+    if (groups.length > 2) html += '<div class="up-warn">' + (L.up_warn_extra || ic('alert') + ' {k} groups found — used the first two: {g}').replace('{k}', groups.length).replace('{g}', escHtml(use.join(', '))) + '</div>';
     if (badVal) html += '<div class="up-warn">' + (L.up_warn_badval || ic('alert') + ' {k} rows skipped: conversion must be 0 or 1.').replace('{k}', badVal) + '</div>';
+    if (badAgg) html += '<div class="up-warn">' + ic('alert') + ' ' + Lt('vd_u_badagg', { k: badAgg }) + '</div>';
     upStatus(metric, 'up-ok', html);
     return;
   }
@@ -2498,14 +2656,16 @@ function parseUploadedData(rows, metric) {
       return;
     }
     const pairs = {}; let skipped = 0;
+    const rx = column(ni), ry = rx && column(di);
+    if (!rx || !ry) return;
     for (const r of body) {
-      const x = Number(r[ni]), y = Number(r[di]);
+      const x = rx(r[ni]), y = ry(r[di]);
       if (!isFinite(x) || !isFinite(y) || y < 0) { skipped++; continue; }
       (pairs[String(r[gi]).trim()] = pairs[String(r[gi]).trim()] || []).push(x + ' ' + y);
     }
     const groups = Object.keys(pairs);
     if (groups.length < 2) {
-      upStatus(metric, 'up-err', (L.up_err_groups || 'Need exactly 2 groups, found {k}: {g}').replace('{k}', groups.length).replace('{g}', groups.join(', ')));
+      upStatus(metric, 'up-err', (L.up_err_groups || 'Need exactly 2 groups, found {k}: {g}').replace('{k}', groups.length).replace('{g}', escHtml(groups.join(', '))));
       return;
     }
     groups.sort((a, b) => {
@@ -2520,10 +2680,10 @@ function parseUploadedData(rows, metric) {
     html += '<table class="up-summary"><tr><th>' + (L.up_col_group || 'Group') + '</th><th>' + (L.up_col_n || 'Users') + '</th><th>Σx</th><th>Σy</th><th>' + (L.rd_th_ratio || 'Ratio') + '</th></tr>';
     use.forEach(g => {
       const s = ratioSums(pairs[g].map(p => p.split(' ').map(Number)));
-      html += `<tr><td>${g}</td><td>${s.n.toLocaleString()}</td><td>${s.sx.toFixed(1)}</td><td>${s.sy.toFixed(1)}</td><td>${(s.sx / s.sy).toFixed(3)}</td></tr>`;
+      html += `<tr><td>${escHtml(g)}</td><td>${s.n.toLocaleString()}</td><td>${s.sx.toFixed(1)}</td><td>${s.sy.toFixed(1)}</td><td>${(s.sx / s.sy).toFixed(3)}</td></tr>`;
     });
     html += '</table>';
-    if (groups.length > 2) html += '<div class="up-warn">' + (L.up_warn_extra || '{k} groups found — used the first two: {g}').replace('{k}', groups.length).replace('{g}', use.join(', ')) + '</div>';
+    if (groups.length > 2) html += '<div class="up-warn">' + (L.up_warn_extra || '{k} groups found — used the first two: {g}').replace('{k}', groups.length).replace('{g}', escHtml(use.join(', '))) + '</div>';
     if (skipped) html += '<div class="up-warn">' + (L.up_warn_skipped || ic('alert') + ' {k} rows skipped (value was not a number).').replace('{k}', skipped) + '</div>';
     upStatus(metric, 'up-ok', html);
     return;
@@ -2546,18 +2706,20 @@ function parseUploadedData(rows, metric) {
   let pi = metric === 'continuous' ? upFindCol(headers, 'pre') : -1;
   if (metric === 'continuous' && pi < 0) pi = headers.findIndex((h, i) => i !== vi && /(^pre_|_pre$|_before$|^before_|_до$|_до_теста$)/.test(upNorm(h)));
   let skipped = 0, binaryOnly = true;
+  const rv = column(vi), rp = rv && pi >= 0 ? column(pi) : null;
+  if (!rv || (pi >= 0 && !rp)) return;
   for (const r of body) {
     const g = String(r[gi]).trim();
-    const v = Number(r[vi]);
-    const x = pi >= 0 ? Number(r[pi]) : 0;
-    if (!isFinite(v) || !isFinite(x) || (pi >= 0 && (r[pi] === '' || r[pi] == null))) { skipped++; continue; }
+    const v = rv(r[vi]);
+    const x = rp ? rp(r[pi]) : 0;
+    if (!isFinite(v) || !isFinite(x)) { skipped++; continue; }
     if (v !== 0 && v !== 1) binaryOnly = false;
     (vals[g] = vals[g] || []).push(v);
     if (pi >= 0) (pres[g] = pres[g] || []).push(x);
   }
   const groups = Object.keys(vals).filter(g => vals[g].length);
   if (groups.length < 2) {
-    upStatus(metric, 'up-err', (L.up_err_groups || 'Need exactly 2 groups, found {k}: {g}').replace('{k}', groups.length).replace('{g}', groups.join(', ')));
+    upStatus(metric, 'up-err', (L.up_err_groups || 'Need exactly 2 groups, found {k}: {g}').replace('{k}', groups.length).replace('{g}', escHtml(groups.join(', '))));
     return;
   }
   groups.sort((a, b) => {
@@ -2586,13 +2748,13 @@ function parseUploadedData(rows, metric) {
     const a = vals[g];
     const m = a.reduce((s, x) => s + x, 0) / a.length;
     const sd = Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1 || 1));
-    html += `<tr><td>${g}</td><td>${a.length.toLocaleString()}</td><td>${m.toFixed(2)}</td><td>${sd.toFixed(2)}</td></tr>`;
+    html += `<tr><td>${escHtml(g)}</td><td>${a.length.toLocaleString()}</td><td>${m.toFixed(2)}</td><td>${sd.toFixed(2)}</td></tr>`;
   });
   html += '</table>';
-  if (pi >= 0) html += '<div class="up-ok-head" style="margin-top:8px">' + (L.cu_up_found || '✓ CUPED: column "{c}" used as the metric before the test').replace('{c}', String(headers[pi])) + '</div>';
+  if (pi >= 0) html += '<div class="up-ok-head" style="margin-top:8px">' + (L.cu_up_found || '✓ CUPED: column "{c}" used as the metric before the test').replace('{c}', escHtml(headers[pi])) + '</div>';
   if (binaryOnly) html += '<div class="up-warn">' + (L.up_warn_binary || ic('alert') + ' All values are 0/1 — this looks like a conversion metric. Switch to the Conversion tab for the correct test.') + '</div>';
   if (skipped) html += '<div class="up-warn">' + (L.up_warn_skipped || ic('alert') + ' {k} rows skipped (value was not a number).').replace('{k}', skipped) + '</div>';
-  if (groups.length > 2) html += '<div class="up-warn">' + (L.up_warn_extra || ic('alert') + ' {k} groups found — used the first two: {g}').replace('{k}', groups.length).replace('{g}', use.join(', ')) + '</div>';
+  if (groups.length > 2) html += '<div class="up-warn">' + (L.up_warn_extra || ic('alert') + ' {k} groups found — used the first two: {g}').replace('{k}', groups.length).replace('{g}', escHtml(use.join(', '))) + '</div>';
   upStatus(metric, 'up-ok', html);
 }
 

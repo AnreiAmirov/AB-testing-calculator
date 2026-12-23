@@ -3564,3 +3564,5 @@ p.cx-sb{margin:0}
 @media (max-width:760px){.dm-users,.dm-ingr,.dm-two{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:600px){.dm-cmp{font-size:13px}.dm-cmp td,.dm-cmp th{padding:6px 4px}}
 /*/DELTA*/
+/* The advantages list used to touch the switch below it on phones */
+@media (max-width: 780px) { .site-header .hero-props { margin-bottom: 38px; } }

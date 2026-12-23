@@ -11,7 +11,7 @@
   const L = (k, vars) => {
     let s = (typeof T !== 'undefined' && T[currentLang] && T[currentLang][k]) || (T && T.en && T.en[k]) || k;
     if (vars) for (const v in vars) s = s.split('{' + v + '}').join(vars[v]);
-    return s;
+    return s.replace(/p = < /g, 'p < ');
   };
   const loc = () => (currentLang === 'ru' ? 'ru-RU' : 'en-US');
   const fmt = (x, d = 0) => x.toLocaleString(loc(), { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -55,26 +55,29 @@
     if ((m = s.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})/))) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
     return null;
   }
-  const num = v => (typeof v === 'number' ? v : parseFloat(String(v).replace(/\s/g, '').replace(',', '.')));
   class UserError extends Error {}
-  function parseTable(table) {
+  function parseTable(table, hint) {
     if (table.length < 2) throw new UserError(L('dy_e_norows'));
     const head = table[0], body = table.slice(1).filter(r => r.some(c => String(c).trim() !== ''));
     const iD = findCol(head, H.date), iG = findCol(head, H.group);
     if (iD < 0 || iG < 0) throw new UserError(L('dy_e_cols'));
     const iV = findCol(head, H.value), iN = findCol(head, H.users), iM = findCol(head, H.mean), iS = findCol(head, H.sd), iK = findCol(head, H.conv);
+    const col = i => { if (i < 0) return null; const r = columnReader(body.map(x => x[i]), hint);
+      if (r.err) throw new UserError(L('vd_u_ambiguous', { c: head[i], s: r.sample })); return r.read; };
     const days = new Map(); let bad = 0, rows = 0;
     // n users, s sum, q sum of squares, k users with a value above zero (= converted)
     const cell = (d, g) => { if (!days.has(d)) days.set(d, {}); const o = days.get(d); return o[g] || (o[g] = { n: 0, s: 0, q: 0, k: 0 }); };
     let hasMean = true, hasConv = true;
     if (iV >= 0) {
-      for (const r of body) { const d = toISO(r[iD]), g = String(r[iG]).trim(), v = num(r[iV]);
+      const rV = col(iV);
+      for (const r of body) { const d = toISO(r[iD]), g = String(r[iG]).trim(), v = rV(r[iV]);
         if (!d || !g || !isFinite(v)) { bad++; continue; } const c = cell(d, g); c.n++; c.s += v; c.q += v * v; c.k += v > 0 ? 1 : 0; rows++; }
     } else if (iN >= 0 && ((iM >= 0 && iS >= 0) || iK >= 0)) {
       hasMean = iM >= 0 && iS >= 0; hasConv = iK >= 0;
-      for (const r of body) { const d = toISO(r[iD]), g = String(r[iG]).trim(), n = num(r[iN]);
-        const m = hasMean ? num(r[iM]) : 0, sd = hasMean ? num(r[iS]) : 0, k = hasConv ? num(r[iK]) : 0;
-        if (!d || !g || !(n > 1) || !isFinite(m) || !isFinite(sd) || !isFinite(k) || k < 0 || k > n) { bad++; continue; }
+      const rN = col(iN), rM = col(iM), rS = col(iS), rK = col(iK);
+      for (const r of body) { const d = toISO(r[iD]), g = String(r[iG]).trim(), n = rN(r[iN]);
+        const m = hasMean ? rM(r[iM]) : 0, sd = hasMean ? rS(r[iS]) : 0, k = hasConv ? rK(r[iK]) : 0;
+        if (!d || !g || !(n > 1) || !isFinite(m) || !isFinite(sd) || sd < 0 || !isFinite(k) || k < 0 || k > n) { bad++; continue; }
         const c = cell(d, g); c.n += n; c.s += n * m; c.q += (n - 1) * sd * sd + n * m * m; c.k += k; rows++; }
     } else throw new UserError(L('dy_e_val'));
     const groups = [...new Set([...days.values()].flatMap(o => Object.keys(o)))];
@@ -297,8 +300,8 @@
   }
 
   /* ── loading ── */
-  function useTable(table, file, isSample) {
-    const parsed = parseTable(table);
+  function useTable(table, file, isSample, hint) {
+    const parsed = parseTable(table, hint);
     st.agg = parsed; st.file = file; st.isSample = isSample;
     if (st.metric === 'conv' && !parsed.hasConv) st.metric = 'mean';
     if (st.metric === 'mean' && !parsed.hasMean) st.metric = 'conv';
@@ -331,13 +334,14 @@
       if (!built) { built = true; Chart.defaults.locale = loc(); loadSample(); } else render();
     }).catch(() => showError(L('dy_e_chart')));
   }
-  function setView(v) {
+  function setView(v, temporary) {
     const tab = $('tab-analyse'); if (!tab) return;
     tab.classList.toggle('dy-daily', v === 'daily');
     document.querySelectorAll('[data-dy-view]').forEach(b => b.classList.toggle('on', b.dataset.dyView === v));
-    try { localStorage.setItem(VIEW_KEY, v); } catch (e) {}
+    if (!temporary) try { localStorage.setItem(VIEW_KEY, v); } catch (e) {}
     if (v === 'daily') ensure(); else stop();
   }
+  window.__dySetView = setView;   // used by links that open a shared result
   document.querySelectorAll('[data-dy-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.dyView)));
 
   /* "Final totals": the metric choice moves into the right column, next to α and the hypothesis (wide screens) */
@@ -401,23 +405,23 @@
     const rd = new FileReader(), xls = /\.xlsx?$/i.test(f.name);
     rd.onload = () => {
       try {
-        let table;
+        let table, hint = null;
         if (xls) {
           if (typeof XLSX === 'undefined') throw new UserError(L('dy_e_xlsx'));
           const wb = XLSX.read(rd.result, { type: 'array', cellDates: true });
           table = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
         } else {
-          const text = rd.result.replace(/^﻿/, ''), first = text.split(/\r?\n/)[0];
-          const sep = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : (first.includes('\t') ? '\t' : ',');
-          table = text.split(/\r?\n/).filter(l => l.trim()).map(l => l.split(sep).map(c => c.replace(/^"|"$/g, '')));
+          const t = parseCSV(decodeCsv(rd.result));
+          if (t.extra) throw new UserError(L('vd_u_extra', { s: t.extra.slice(0, 60) }));
+          table = t.rows; hint = t.hint;
         }
-        useTable(table, f.name, false);
+        useTable(table, f.name, false, hint);
         $('dy-err').hidden = true; $('dy-reset').hidden = false; $('dy-dl-note').hidden = true;
       } catch (ex) { showError(L('dy_e_read', { f: f.name, m: ex.message })); }
       e.target.value = '';
     };
     rd.onerror = () => showError(L('dy_e_read', { f: f.name, m: L('dy_e_file') }));
-    if (xls) rd.readAsArrayBuffer(f); else rd.readAsText(f);
+    rd.readAsArrayBuffer(f);
   });
   $('dy-dl').addEventListener('click', () => {
     st.rows = st.rows || generateSample();

@@ -326,6 +326,23 @@ def check_stats_tests():
         ok(f'stats.test.js: {last}')
 
 
+def check_calculator():
+    """Runs calc_test.py: wrong and edge input in the calculator, CSV files, share links."""
+    t = BASE / 'calc_test.py'
+    if not t.exists():
+        return
+    try:
+        out = subprocess.run(['python3', str(t)], capture_output=True, text=True, cwd=str(BASE), timeout=240)
+    except subprocess.TimeoutExpired:
+        fail('calc_test.py', 'страница калькулятора зависла', 'нет ответа за 240 секунд')
+        return
+    lines = out.stdout.strip().splitlines() or [out.stderr.strip()[-200:]]
+    if out.returncode != 0:
+        fail('calc_test.py', lines[0], (lines[1] if len(lines) > 1 else '')[:200])
+    else:
+        ok(f'calc_test.py: {lines[0]}')
+
+
 def main():
     en, ru = load_dict()
     check_stamps()
@@ -353,6 +370,7 @@ def main():
 
     if existing:
         check_browser(existing)
+    check_calculator()
 
     print("\n".join(notes))
     print()

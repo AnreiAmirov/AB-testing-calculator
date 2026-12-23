@@ -75,5 +75,45 @@ near('ciSpec level α=0.01', c3.level, 99);
   const z = S.cupedAdjust([{ y: [1, 2, 3, 4], x: [5, 5, 5, 5] }, { y: [2, 3, 4, 5], x: [5, 5, 5, 5] }]);
   near('cuped zero-variance x', z.theta, 0, 0, 1e-12);
 }
+// Reading numbers: decimal comma, list comma, thousands, and input that must be refused rather than guessed.
+{
+  const eq = (name, got, want) => { checks++; if (JSON.stringify(got) !== JSON.stringify(want)) { fails++; console.log(`FAIL ${name}: got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`); } };
+  const L = t => { const r = S.parseNumberList(t); return r.err || r.vals; };
+  eq('list: decimal comma, lines', L('1,5\n2,5\n3,5'), [1.5, 2.5, 3.5]);
+  eq('list: decimal comma, "1,5, 2,5"', L('1,5, 2,5, 3'), [1.5, 2.5, 3]);
+  eq('list: decimal comma, semicolons', L('1,5;2,5;0'), [1.5, 2.5, 0]);
+  eq('list: comma as separator', L('1,2,3'), [1, 2, 3]);
+  eq('list: placeholder format', L('42.1, 38.5, 0, 55.2'), [42.1, 38.5, 0, 55.2]);
+  eq('list: dots with tight commas', L('42.1,38.5 55.2'), [42.1, 38.5, 55.2]);
+  eq('list: leading zero is decimal', L('0,125 0,250'), [0.125, 0.25]);
+  eq('list: negative and unicode minus', L('-1,5\n\u22122,5'), [-1.5, -2.5]);
+  eq('list: Excel thousands with nbsp', L('1\u00a0200,50\n900,10'), [1200.5, 900.1]);
+  eq('list: 1,234 lines are ambiguous', L('1,234\n5,678'), 'ambiguous');
+  eq('list: 1,234.50 is ambiguous', L('1,234.50\n5,678.10'), 'ambiguous');
+  eq('list: single 1,5 is ambiguous', L('1,5'), 'ambiguous');
+  eq('list: "1 200" lines are ambiguous', L('1 200\n1 500'), 'ambiguous');
+  eq('list: text is refused', L('1\n2\nabc\n4'), 'bad');
+  eq('list: percent is refused', L('5% 6%'), 'bad');
+  const P = t => { const r = S.parseNumberPairs(t); return r.err || r.pairs; };
+  eq('pairs: space', P('2450 3\n0 0'), [[2450, 3], [0, 0]]);
+  eq('pairs: decimal comma', P('2450,50 3\n890,10 1'), [[2450.5, 3], [890.1, 1]]);
+  eq('pairs: tight comma', P('2450.5,3\n890,1'), [[2450.5, 3], [890, 1]]);
+  eq('pairs: semicolon', P('2450,5;3\n890;1'), [[2450.5, 3], [890, 1]]);
+  eq('pairs: ambiguous thousands', P('2,450 3\n1,890 1'), 'ambiguous');
+  eq('pairs: three numbers', P('1 2 3\n4 5 6'), 'shape');
+  eq('pairs: negative denominator', P('5 -1\n4 5'), 'bad');
+  const C = (cells, h) => { const r = S.columnReader(cells, h); return r.err || cells.map(r.read).map(v => isNaN(v) ? null : v); };
+  eq('column: decimal comma', C(['1,5', '2', 3]), [1.5, 2, 3]);
+  eq('column: 1.234,50', C(['1.234,50', '7,25']), [1234.5, 7.25]);
+  eq('column: 1,234.50', C(['1,234.50', '7.25']), [1234.5, 7.25]);
+  eq('column: 1 200,5', C(['1 200,5']), [1200.5]);
+  eq('column: ambiguous', C(['1,234', '5,678']), 'ambiguous');
+  eq('column: semicolon file settles it', C(['1,234', '5,678'], 'decimal'), [1.234, 5.678]);
+  eq('column: text and blanks', C(['abc', '', null, '12abc', '4']), [null, null, null, null, 4]);
+  const v = t => { const r = S.parseCSV(t); return [r.rows, r.hint, r.extra]; };
+  eq('csv: semicolon', v('g;v\nA;1,5\n'), [[['g', 'v'], ['A', '1,5']], 'decimal', null]);
+  eq('csv: quoted cell', v('g,v\r\nA,"1,5"\r\n'), [[['g', 'v'], ['A', '1,5']], null, null]);
+  eq('csv: unquoted decimal comma', v('g,v\nA,1,5')[2], 'A,1,5');
+}
 console.log(`${checks - fails}/${checks} checks passed`);
 process.exit(fails ? 1 : 0);
